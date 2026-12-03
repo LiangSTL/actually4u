@@ -27,6 +27,12 @@ POST_FIELDS = [
 SINCE = re.compile(r"\s*since:(\d{4}-\d\d-\d\d)")
 SEARCHABLE = timedelta(days=6, hours=20)  # recent search covers seven days
 
+WHAT_TO_DO = {
+    401: "X did not accept the token. Check X_BEARER_TOKEN",
+    402: "You are out of X credits. Add some at console.x.com",
+    429: "X asks for a break. Try again in 15 minutes",
+}
+
 
 def _posted_at(post_id: str) -> datetime:
     """X post ids start with the time they were made."""
@@ -126,7 +132,10 @@ class XApiSource:
                 detail = body.get("detail") or body.get("title") or body["errors"][0]["message"]
             except (ValueError, KeyError, IndexError):
                 detail = r.reason_phrase
-            raise (BadRequest if r.status_code == 400 else RuntimeError)(f"X API {r.status_code}: {detail}")
+            said = f"X API {r.status_code}: {detail}"
+            if r.status_code in WHAT_TO_DO:
+                said = f"{WHAT_TO_DO[r.status_code]} ({said})"
+            raise (BadRequest if r.status_code == 400 else RuntimeError)(said)
         return r.json()
 
 

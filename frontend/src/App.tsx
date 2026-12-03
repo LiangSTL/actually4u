@@ -38,6 +38,8 @@ function Desk() {
   const [status, setStatus] = useState<Status | null>(null)
   const current = useRef(view)
   current.current = view
+  /** The newest search when the person pressed Find posts; they are told how the one after it went. */
+  const asked = useRef<number | null>(null)
 
   const fail = (e: unknown) => {
     if (!(e instanceof SignedOut)) toast.danger((e as Error).message)
@@ -64,15 +66,29 @@ function Desk() {
   }, [view, load])
 
   useEffect(() => {
-    let running = false
+    let seen: number | undefined
+    let busy = false
     const tick = async () => {
+      if (busy) return
+      busy = true
       try {
         const s = await api.status()
         setStatus(s)
-        if (running && !s.running) load(current.current)
-        running = s.running
+        const r = s.latest_run
+        if (!s.running) {
+          if (seen !== undefined && r && r.id !== seen) load(current.current)
+          seen = r?.id ?? 0
+          if (asked.current !== null && r && r.id !== asked.current) {
+            asked.current = null
+            if (r.error) toast.danger(r.error, { timeout: 15000 })
+            else if (r.picked) toast.success(`${r.picked} new ${r.picked === 1 ? 'post' : 'posts'} for you`)
+            else toast(r.posts_new ? `Read ${r.posts_new} new posts. None were worth your time.` : 'Nothing new since the last search')
+          }
+        }
       } catch {
         // The next tick tries again.
+      } finally {
+        busy = false
       }
     }
     tick()
@@ -81,9 +97,11 @@ function Desk() {
   }, [load])
 
   const run = async () => {
+    const newest = status?.latest_run?.id ?? 0
     try {
       const r = await api.run()
-      if (!r.started) toast.warning(r.message ?? 'Already searching')
+      if (r.started) asked.current = newest
+      else toast.warning(r.message ?? 'Already searching')
       setStatus(await api.status())
     } catch (e) {
       fail(e)
@@ -163,10 +181,10 @@ function RunNote({ status }: { status: Status | null }) {
   const r = status?.latest_run
   let text = ''
   if (status?.running) text = 'Reading and scoring posts'
-  else if (r?.status === 'failed') text = `Last search failed: ${r.error}`
+  else if (r?.error) text = `Last search stopped: ${r.error}`
   else if (r) text = `${ago(r.finished_at)} ago: ${r.picked} of ${r.posts_new} posts picked, $${(r.x_cost_usd + r.llm_cost_usd).toFixed(2)}`
   return (
-    <p role="status" title={r?.error ?? undefined} className="max-w-[26rem] truncate text-[13px] text-muted max-lg:hidden">
+    <p role="status" title={text} className="max-w-[26rem] truncate text-[13px] text-muted max-lg:hidden">
       {text}
     </p>
   )

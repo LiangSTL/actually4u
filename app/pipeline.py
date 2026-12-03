@@ -218,7 +218,7 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
                     # Usually X's rate limit. The posts already read are stored as seen, so they must still
                     # be judged this round or they are lost; the searches not run stay due for the next one.
                     log.warning("run %s: stopped reading after %s searches: %s", run_id, stats["searches"], e)
-                    read_error = f"Stopped reading early ({e}). The posts already read were still scored."
+                    read_error = str(e)
                     break
                 stats["searches"] += 1
                 db.mark_searched(s["key"])

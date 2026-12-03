@@ -52,6 +52,7 @@ export type Status = {
   run_every_minutes: number
   daily_run_at: string
   latest_run: null | {
+    id: number
     status: string
     finished_at: string | null
     posts_new: number
@@ -65,12 +66,22 @@ export type Counts = Partial<Record<'pending' | 'older' | 'sent' | 'skipped', nu
 
 export class SignedOut extends Error {}
 
+const RESTARTING = [502, 503, 504]
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  const ask = () =>
+    fetch(`/api${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(() => null)
+  let res = await ask()
+  // An update takes the app away for a few seconds. Reading again is harmless, so wait for it.
+  for (let i = 0; method === 'GET' && (!res || RESTARTING.includes(res.status)) && i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 2000))
+    res = await ask()
+  }
+  if (!res || RESTARTING.includes(res.status)) throw new Error('The app is not answering. It may be restarting, so try again in a minute.')
   if (res.status === 401) {
     window.dispatchEvent(new Event('signed-out'))
     throw new SignedOut('Sign in first')
