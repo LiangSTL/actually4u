@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from . import prompts, scoring
 from .config import Settings
 from .db import DB
+from .explain import explain, summary
 from .llm import Meter, Refused
 from .sources import Source
 
@@ -85,6 +86,7 @@ def following_of(db: DB, source: Source, handle: str) -> list[str]:
 
 
 PAGE = 20  # posts X returns per search request
+COLUMN_SEARCHES = 6  # how many "Find more" runs, two pages each
 # What a round spends its searches on first, and how often each kind is worth repeating (minutes).
 MENTIONS_SEARCH, ACCOUNTS_SEARCH, KEYWORD_SEARCH, TOP_SEARCH = 0, 1, 2, 3
 TOP_EVERY = 180
@@ -160,6 +162,19 @@ def plan_round(plan: list[tuple[dict, list[dict]]], searched: dict[str, str], bu
     return chosen
 
 
+def column_searches(plan: list[tuple[dict, list[dict]]], searched: dict[str, str]) -> list[tuple[dict, dict]]:
+    """The searches behind "Find more" under one column: those waited longest for, whether due or not, reading further back."""
+    further = [(d, [{**s, "kind": 0, "every": 0, "limit": 2 * PAGE} for s in searches]) for d, searches in plan]
+    return plan_round(further, searched, 2 * COLUMN_SEARCHES)
+
+
+def column_minutes(settings: Settings) -> int:
+    """About how long "Find more" takes: its searches, then a draft for each post it keeps."""
+    lo, _, hi = settings.search_gap_seconds.partition("-")
+    wait = (float(lo or 0) + float(hi or lo or 0)) / 2
+    return max(1, round((COLUMN_SEARCHES * (wait + 2) + MORE_AT_ONCE * (wait + 6) + 10) / 60))
+
+
 def start_of_today() -> str:
     """Local midnight, in the UTC form the database stores times in."""
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -173,8 +188,9 @@ def gap(settings: Settings) -> float:
     return random.uniform(lo, float(hi or lo))
 
 
-def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter) -> dict:
-    """judge: something with judge_posts(about, posts) -> {id: answers}; drafter: ask_json(...)."""
+def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter, only: str = "") -> dict:
+    """judge: something with judge_posts(about, posts) -> {id: answers}; drafter: ask_json(...).
+    only: the one column to find more for. The person asked, so its daily cap does not apply."""
     run_id = db.start_run()
     stats = {"posts_read": 0, "posts_new": 0, "picked": 0, "x_cost_usd": 0.0}
     by_direction = {}
@@ -182,14 +198,15 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
         profile = load_profile(db)
         handle = (profile.get("handle") or "").lstrip("@").lower()
         context = prompts.context_block(profile)
-        dirs = directions(profile)
+        dirs = [d for d in directions(profile) if only in ("", d["name"])]
         if handle and any(d.get("use_following") for d in dirs):
             follows = profile.get("following") or following_of(db, source, handle)
             for d in dirs:
                 if d.get("use_following"):
                     d["accounts"] = list(dict.fromkeys(d["accounts"] + follows))
         plan = [(d, build_queries(d)) for d in dirs]
-        chosen = plan_round(plan, db.searched_at(), settings.searches_per_round)
+        chosen = (column_searches(plan, db.searched_at()) if only
+                  else plan_round(plan, db.searched_at(), settings.searches_per_round))
         system = draft_system(db, profile)
         # Daily caps and "already said" count the whole day, since a day is many small rounds.
         today = start_of_today()
@@ -213,12 +230,12 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
                 q, top = s["query"], s["top"]
                 # "Top" results are not in time order, so they carry no cursor; dedup below handles repeats.
                 try:
-                    res = source.search(q, None if top else db.get_since_id(q), s["limit"], top=top)
+                    res = source.search(q, None if top or only else db.get_since_id(q), s["limit"], top=top)
                 except Exception as e:
                     # Usually X's rate limit. The posts already read are stored as seen, so they must still
                     # be judged this round or they are lost; the searches not run stay due for the next one.
                     log.warning("run %s: stopped reading after %s searches: %s", run_id, stats["searches"], e)
-                    read_error = str(e)
+                    read_error = explain(e)
                     break
                 stats["searches"] += 1
                 db.mark_searched(s["key"])
@@ -232,7 +249,7 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
 
         # Posts an interrupted round left behind. They count as seen, so no search will bring them back.
         have = {p["id"] for posts in found.values() for p in posts}
-        left = [p for p in db.unscored(day_ago) if p["id"] not in have and p["author_username"].lower() != handle]
+        left = [] if only else [p for p in db.unscored(day_ago) if p["id"] not in have and p["author_username"].lower() != handle]
         if left and (column := next((d["name"] for d in dirs if not d.get("mentions_of")), None)):
             found[column] += left
 
@@ -243,6 +260,9 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
 
         # 2. Route: each post goes to exactly one column (see route()), already judged for it.
         judged = route(plan, found, profile, context, judge)
+        if any(found.values()) and not any(answers for _, answers in judged.values()):
+            # Otherwise the person would hear that nothing was worth their time. The next search tries these again.
+            raise RuntimeError(getattr(judge, "problem", "") or "The new posts could not be scored. Try again in a few minutes")
 
         # 3. Pick and draft, column by column.
         for d, _ in plan:
@@ -254,7 +274,7 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
             scores = {pid: sc for pid, a in answers.items()
                       if (sc := scoring.final_score(a, heats[pid])) is not None}
             ranked = sorted((p for p in mine if p["id"] in scores), key=lambda p: scores[p["id"]], reverse=True)
-            room = max(0, d["per_day"] - picked_today.get(d["name"], 0))
+            room = MORE_AT_ONCE if only else max(0, d["per_day"] - picked_today.get(d["name"], 0))
             picked, capped = [], set()
             for p in ranked:
                 if scores[p["id"]] < settings.score_threshold or len(picked) >= room:
@@ -283,11 +303,14 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
             by_direction[d["name"]] = {"new": len(found[d["name"]]), "picked": len(picked)}
             log.info("run %s / %s: %s new, %s picked", run_id, d["name"], len(mine), len(picked))
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
-        db.finish_run(run_id, status="done", error=read_error, llm_cost_usd=meter.cost_usd, **stats)
+        held = 0 if only else sum(len(p) for p in spare_posts(db, settings).values())
+        db.finish_run(run_id, status="done", error=read_error, llm_cost_usd=meter.cost_usd, **stats,
+                      summary=summary(stats["posts_read"], stats["posts_new"], stats["picked"], held, read_error))
     except Exception as e:
         log.exception("run %s failed", run_id)
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
-        db.finish_run(run_id, status="failed", error=str(e), llm_cost_usd=meter.cost_usd, **stats)
+        db.finish_run(run_id, status="failed", error=str(e), llm_cost_usd=meter.cost_usd, **stats,
+                      summary=summary(0, 0, stats["picked"], 0, explain(e)))
         raise
     return {**stats, "run_id": run_id, "llm_cost_usd": meter.cost_usd, "directions": by_direction}
 

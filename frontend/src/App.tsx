@@ -1,7 +1,7 @@
 import { Button, Input, Label, Spinner, Tabs, TextField, Toast, toast } from '@heroui/react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { ago, api, SignedOut, type Counts, type Item, type Profile, type Status } from './api'
+import { ago, api, minutes, SignedOut, type Counts, type Item, type Profile, type Status } from './api'
 import Board from './Board'
 import History from './History'
 import Settings from './Settings'
@@ -80,9 +80,7 @@ function Desk() {
           seen = r?.id ?? 0
           if (asked.current !== null && r && r.id !== asked.current) {
             asked.current = null
-            if (r.error) toast.danger(r.error, { timeout: 15000 })
-            else if (r.picked) toast.success(`${r.picked} new ${r.picked === 1 ? 'post' : 'posts'} for you`)
-            else toast(r.posts_new ? `Read ${r.posts_new} new posts. None were worth your time.` : 'Nothing new since the last search')
+            if (r.summary) (r.error ? toast.danger : toast.success)(r.summary, { timeout: 15000 })
           }
         }
       } catch {
@@ -96,10 +94,10 @@ function Desk() {
     return () => clearInterval(timer)
   }, [load])
 
-  const run = async () => {
+  const run = async (column = '') => {
     const newest = status?.latest_run?.id ?? 0
     try {
-      const r = await api.run()
+      const r = await api.run(column)
       if (r.started) asked.current = newest
       else toast.warning(r.message ?? 'Already searching')
       setStatus(await api.status())
@@ -114,8 +112,16 @@ function Desk() {
     setCounts((c) => ({ ...c, [from]: (c[from] ?? 0) - by, [to]: (c[to] ?? 0) + by }))
   }
 
+  const arrange = async (column_order: string[]) => {
+    try {
+      setProfile(await api.saveProfile({ ...profile!, column_order }))
+    } catch (e) {
+      fail(e)
+    }
+  }
+
   const find = (
-    <Button size="sm" isDisabled={status?.running} onPress={run}>
+    <Button size="sm" isDisabled={status?.running} onPress={() => run()}>
       {status?.running ? 'Searching…' : 'Find posts'}
     </Button>
   )
@@ -145,7 +151,7 @@ function Desk() {
       <Empty title="Nothing older" text="Posts you have not looked at move here after three days." />
     )
   } else if (view === 'pending') {
-    body = <Board key={view} items={items!} columns={profile.directions.filter((d) => d.enabled !== false).map((d) => d.name)} spare={spare} onCount={onCount} onMore={() => load('pending')} />
+    body = <Board key={view} items={items!} columns={profile.directions.filter((d) => d.enabled !== false).map((d) => d.name)} spare={spare} onCount={onCount} onMore={() => load('pending')} search={{ status, run }} arranged={profile.column_order ?? []} onArrange={arrange} />
   } else if (view === 'older') {
     body = <Board key={view} items={items!} columns={[]} spare={{}} onCount={onCount} onMore={() => load('older')} />
   }
@@ -167,24 +173,28 @@ function Desk() {
             </Tabs.List>
           </Tabs.ListContainer>
         </Tabs>
-        <div className="ml-auto flex min-w-0 items-center gap-4">
-          <RunNote status={status} />
-          {find}
-        </div>
+        <RunNote status={status} />
+        <div className="max-lg:ml-auto">{find}</div>
       </header>
       {body}
     </div>
   )
 }
 
+/** What the last search did, or why it did not work. */
 function RunNote({ status }: { status: Status | null }) {
   const r = status?.latest_run
   let text = ''
-  if (status?.running) text = 'Reading and scoring posts'
-  else if (r?.error) text = `Last search stopped: ${r.error}`
-  else if (r) text = `${ago(r.finished_at)} ago: ${r.picked} of ${r.posts_new} posts picked, $${(r.x_cost_usd + r.llm_cost_usd).toFixed(2)}`
+  if (status?.running) text = status.looking_for
+      ? `Looking for more in ${status.looking_for}. This takes about ${minutes(status.column_minutes)}.`
+      : 'Searching X and scoring what it finds. This can take 10 minutes.'
+  else if (r?.summary) {
+    const cost = r.x_cost_usd + r.llm_cost_usd
+    const when = ago(r.finished_at)
+    text = `${when === '0m' ? 'Just now' : `${when} ago`}: ${r.summary}${cost >= 0.005 ? ` Cost $${cost.toFixed(2)}.` : ''}`
+  }
   return (
-    <p role="status" title={text} className="max-w-[26rem] truncate text-[13px] text-muted max-lg:hidden">
+    <p role="status" className="min-w-0 flex-1 text-[13px] leading-snug text-balance text-muted max-lg:order-last max-lg:empty:hidden max-lg:basis-full lg:text-right">
       {text}
     </p>
   )

@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS runs (
     picked INTEGER DEFAULT 0,
     x_cost_usd REAL DEFAULT 0,
     llm_cost_usd REAL DEFAULT 0,
-    error TEXT
+    error TEXT,
+    summary TEXT                -- what happened, in words for the person
 );
 """
 
@@ -98,8 +99,10 @@ class DB:
                               ("suggested_action", "TEXT")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE items ADD COLUMN {col} {kind}")
-            if "searches" not in {r["name"] for r in c.execute("PRAGMA table_info(runs)")}:
-                c.execute("ALTER TABLE runs ADD COLUMN searches INTEGER DEFAULT 0")
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
+            for col, kind in (("searches", "INTEGER DEFAULT 0"), ("summary", "TEXT")):
+                if col not in cols:
+                    c.execute(f"ALTER TABLE runs ADD COLUMN {col} {kind}")
 
     @contextmanager
     def conn(self):
@@ -305,10 +308,14 @@ class DB:
             )
 
     # --- runs ---
-    def start_run(self) -> int:
+    def close_interrupted(self) -> None:
         with self.conn() as c:
-            c.execute("UPDATE runs SET status = 'failed', error = 'Interrupted', finished_at = ? "
-                      "WHERE status = 'running'", (now(),))
+            c.execute("UPDATE runs SET status = 'failed', error = 'Interrupted', finished_at = ?, summary = "
+                      "'The app restarted during the search. Press Find posts to finish it.' WHERE status = 'running'", (now(),))
+
+    def start_run(self) -> int:
+        self.close_interrupted()
+        with self.conn() as c:
             cur = c.execute("INSERT INTO runs (started_at, status) VALUES (?, 'running')", (now(),))
             return cur.lastrowid
 

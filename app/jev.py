@@ -65,6 +65,7 @@ class JevTriage:
         self.model = model
         self.meter = meter or Meter()
         self.transport = transport
+        self.problem = ""
 
     def judge_posts(self, about: str, posts: list[dict]) -> dict[str, dict]:
         """Post id -> Jev's answers ({question: {"noul": 0-1}}). Posts Jev could not answer are left out."""
@@ -90,6 +91,7 @@ class JevTriage:
             body = r.json()
         except Exception as e:  # one bad call should not sink the run
             log.warning("jev call failed: %s", e)
+            self.problem = "Jev could not score the posts. Check JEV_API_KEY and its credit, or try again in a few minutes"
             return None
         usage = body.get("usage") or {}
         self.meter.add(self.model, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0))

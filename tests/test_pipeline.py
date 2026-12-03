@@ -783,3 +783,49 @@ def test_old_posts_are_neither_scored_nor_drafted(env):
     pipeline.run(db, settings, FakeSource([post(id="1", author_username="ann", text="agents", created_at=old)]),
                  judge, drafter, meter)
     assert not judge.calls and not db.list_items("pending")
+
+
+def test_every_outcome_is_said_in_words():
+    import openai
+    from app.explain import explain, summary
+    assert summary(0, 0, 0, 0, "X asks for a break") == "The search did not work. X asks for a break."
+    assert summary(9, 9, 1, 0, None) == "Found 1 post for you in 9 new ones."
+    assert summary(9, 9, 2, 0, "Oops") == "Found 2 posts for you in 9 new ones. It stopped early. Oops."
+    assert "full for today" in summary(9, 9, 0, 3, None)
+    assert "worth your time" in summary(9, 9, 0, 0, None)
+    assert "Nothing new" in summary(0, 0, 0, 0, None)
+    refused = httpx.Response(401, request=httpx.Request("POST", "https://a.test"))
+    assert "AI_API_KEY" in explain(openai.AuthenticationError("no", response=refused, body=None))
+    assert "connection" in explain(httpx.ConnectError("x"))
+    assert "KeyError" in explain(KeyError("data"))
+
+
+def test_posts_nobody_could_score_are_not_called_worthless(env):
+    settings, db, _, drafter, meter, _ = env
+
+    class Broken:
+        problem = "Your AI account is out of credit"
+
+        def judge_posts(self, about, posts):
+            return {}
+    with pytest.raises(RuntimeError):
+        pipeline.run(db, settings, FakeSource([post(id="901", author_username="alice", text="agents?")]), Broken(), drafter, meter)
+    assert db.latest_run()["summary"] == "The search did not work. Your AI account is out of credit."
+
+
+def test_find_more_searches_one_column_past_its_daily_cap(env):
+    settings, db, judge, drafter, meter, _ = env
+    column = {"name": "A", "want": "agents", "keywords": ["agents"], "per_day": 1}
+    db.save_profile(db.get_profile() | {"handle": "", "directions": [column, {**column, "name": "B", "keywords": ["nurses"]}]})
+    asked = []
+
+    class Source(FakeSource):
+        def search(self, query, since_id, limit, top=False):
+            asked.append((query, since_id))
+            return super().search(query, since_id, limit, top)
+    posts = [post(id=str(i), author_username=f"p{i}", text="agents?") for i in range(950, 958)]
+    stats = pipeline.run(db, settings, Source(posts), judge, drafter, meter, only="A")
+    assert stats["picked"] == pipeline.MORE_AT_ONCE
+    assert asked and all("agents" in q and since is None for q, since in asked)
+    assert {i["direction"] for i in db.list_items("pending")} == {"A"}
+    assert pipeline.column_minutes(replace(settings, search_gap_seconds="4-20")) == 3

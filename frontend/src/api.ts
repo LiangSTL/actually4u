@@ -46,20 +46,23 @@ export type Profile = {
   mentions_per_day: number
   mentions_enabled?: boolean
   directions: Direction[]
+  /** How the person arranged the board. */
+  column_order?: string[]
 }
 export type Status = {
   running: boolean
+  looking_for: string
+  column_minutes: number
   run_every_minutes: number
   daily_run_at: string
   latest_run: null | {
     id: number
     status: string
     finished_at: string | null
-    posts_new: number
-    picked: number
     x_cost_usd: number
     llm_cost_usd: number
     error: string | null
+    summary: string | null
   }
 }
 export type Counts = Partial<Record<'pending' | 'older' | 'sent' | 'skipped', number>>
@@ -98,7 +101,7 @@ export const api = {
   queue: (status: string) => call<{ items: Item[]; counts: Counts; spare: Record<string, number> }>('GET', `/queue?status=${status}`),
   status: () => call<Status>('GET', '/status'),
   more: (direction: string) => call<{ added: number }>('POST', '/more', { direction }),
-  run: () => call<{ started: boolean; message?: string }>('POST', '/run'),
+  run: (direction = '') => call<{ started: boolean; message?: string }>('POST', '/run', { direction }),
   send: (id: string, text: string, action: Action) =>
     call<{ intent_url: string }>('POST', `/items/${id}/send`, { text, action }),
   skip: (id: string, reason = '') => call('POST', `/items/${id}/skip`, { reason }),
@@ -128,3 +131,5 @@ export const compact = (n: number) =>
 
 // X counts a link as 23 characters.
 export const xLength = (text: string) => text.replace(/https?:\/\/\S+/g, 'x'.repeat(23)).length
+
+export const minutes = (n: number) => (n === 1 ? 'a minute' : `${n} minutes`)

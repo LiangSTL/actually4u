@@ -4,6 +4,7 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
+from .explain import explain
 from .jev import MAX_POST_CHARS, QUESTIONS, JevTriage
 from .llm import Meter, make_drafter
 
@@ -34,6 +35,7 @@ SCHEMA = {
 class ModelJudge:
     def __init__(self, asker):
         self.asker = asker
+        self.problem = ""
 
     def judge_posts(self, about: str, posts: list[dict]) -> dict[str, dict]:
         """Post id -> answers ({question: {"noul": 0-1}}). Posts without an answer are left out."""
@@ -51,6 +53,7 @@ class ModelJudge:
                                        user="POSTS\n" + json.dumps(listed, ensure_ascii=False))["posts"]
         except Exception as e:  # one bad call should not sink the run
             log.warning("scoring failed: %s", e)
+            self.problem = explain(e)
             return {}
         return {posts[r["number"] - 1]["id"]: {q: {"noul": min(100, max(0, r[q])) / 100} for q in QUESTIONS}
                 for r in rows if 1 <= r["number"] <= len(posts)}

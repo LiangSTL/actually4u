@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from . import pipeline, setup
 from .config import ROOT, load_settings
 from .db import DB
+from .explain import explain
 from .judge import make_judge
 from .llm import Meter, make_drafter
 from .sources import make_source
@@ -31,13 +32,18 @@ db = DB(settings.db_path)
 _run_lock = threading.Lock()
 
 
-def _run_once() -> None:
+_looking_for = ""  # the column a search was started from, if any
+
+
+def _run_once(only: str = "") -> None:
+    global _looking_for
     if not _run_lock.acquire(blocking=False):
         return
+    _looking_for = only
     try:
         meter = Meter()
         pipeline.run(db, settings, make_source(settings), make_judge(settings, meter),
-                     make_drafter(settings, meter), meter)
+                     make_drafter(settings, meter), meter, only)
     except Exception:
         log.exception("run failed")
     finally:
@@ -82,6 +88,7 @@ async def _round_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    db.close_interrupted()
     if settings.run_every_minutes:
         task = asyncio.create_task(_round_loop())
     else:
@@ -105,6 +112,11 @@ def _same(a: str, b: str) -> bool:
 
 def _token() -> str:
     return hmac.new(settings.app_password.encode(), b"reply-desk", hashlib.sha256).hexdigest()
+
+
+@app.exception_handler(Exception)
+async def say_why(_request: Request, e: Exception):
+    return JSONResponse({"detail": explain(e)}, status_code=500)
 
 
 @app.middleware("http")
@@ -227,23 +239,35 @@ def suggest_keywords(body: SuggestBody):
     return {"queries": suggest_queries(make_drafter(settings, Meter()), body.name, body.want, body.existing)}
 
 
+def searching() -> bool:
+    """Also true for a search started from the command line."""
+    run = db.latest_run()
+    return _run_lock.locked() or bool(run and run["status"] == "running")
+
+
+class RunBody(BaseModel):
+    direction: str = ""  # one column, or all of them
+
+
 @app.post("/api/run")
-def start_run():
+def start_run(body: RunBody = RunBody()):
     if not pipeline.directions(pipeline.load_profile(db)):
         raise HTTPException(400, "Add a column in Settings first")
     if missing := [name for name, ok in setup.keys(settings) if not ok]:
         raise HTTPException(400, f"Still missing: {', '.join(missing)}. Add it where this app runs, then restart it.")
-    if _run_lock.locked():
-        return {"started": False, "message": "A run is already in progress"}
-    threading.Thread(target=_run_once, daemon=True).start()
+    if searching():
+        return {"started": False, "message": "It is already searching. New posts show up here when it is done."}
+    threading.Thread(target=_run_once, args=(body.direction,), daemon=True).start()
     return {"started": True}
 
 
 @app.get("/api/status")
 def status():
     return {
-        "running": _run_lock.locked(),
+        "running": searching(),
         "latest_run": db.latest_run(),
+        "looking_for": _looking_for if _run_lock.locked() else "",
+        "column_minutes": pipeline.column_minutes(settings),
         "source": settings.x_source,
         "draft_model": settings.draft_model,
         "daily_run_at": settings.daily_run_at,
