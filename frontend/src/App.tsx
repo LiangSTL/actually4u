@@ -1,4 +1,4 @@
-import { Button, Input, Label, Spinner, Tabs, TextField, Toast, toast } from '@heroui/react'
+import { Button, Input, Label, Popover, Spinner, Tabs, TextField, Toast, toast } from '@heroui/react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { ago, api, minutes, SignedOut, type Counts, type Item, type Profile, type Status } from './api'
@@ -193,10 +193,58 @@ function RunNote({ status }: { status: Status | null }) {
     const when = ago(r.finished_at)
     text = `${when === '0m' ? 'Just now' : `${when} ago`}: ${r.summary}${cost >= 0.005 ? ` Cost $${cost.toFixed(2)}.` : ''}`
   }
+  if (!text) return <div className="flex-1 max-lg:hidden" />
   return (
-    <p role="status" className="min-w-0 flex-1 text-[13px] leading-snug text-balance text-muted max-lg:order-last max-lg:empty:hidden max-lg:basis-full lg:text-right">
-      {text}
-    </p>
+    <div className="min-w-0 flex-1 text-[13px] leading-snug text-balance text-muted max-lg:order-last max-lg:basis-full lg:text-right">
+      <span role="status">{text}</span>
+      {!status!.running && !!r?.columns.length && <RunDetails status={status!} columns={r.columns} />}
+    </div>
+  )
+}
+
+/** What each column got from the last search, and how a search works. */
+function RunDetails({ status, columns }: { status: Status; columns: NonNullable<Status['latest_run']>['columns'] }) {
+  return (
+    <Popover>
+      <Button size="sm" variant="ghost" className="ml-1 h-auto min-h-0 px-1.5 py-0.5 text-[13px] text-link">
+        Details
+      </Button>
+      <Popover.Content placement="bottom end" className="w-[22rem] max-w-[calc(100vw-2rem)]">
+        <Popover.Dialog className="p-4">
+          <Popover.Heading className="text-sm font-semibold">Last search</Popover.Heading>
+          <table className="mt-2 w-full text-[13px]">
+            <thead className="text-muted">
+              <tr>
+                <th className="py-1 text-left font-normal">Column</th>
+                <th className="py-1 pl-3 text-right font-normal">New posts</th>
+                <th className="py-1 pl-3 text-right font-normal">For you</th>
+              </tr>
+            </thead>
+            <tbody>
+              {columns.map((c) => (
+                <tr key={c.name} className="border-t border-separator">
+                  <td className="py-1.5">{c.name}</td>
+                  {c.searches || c.new || c.picked ? (
+                    <>
+                      <td className="py-1.5 pl-3 text-right">{c.new}</td>
+                      <td className="py-1.5 pl-3 text-right font-medium">{c.picked}</td>
+                    </>
+                  ) : (
+                    <td colSpan={2} className="py-1.5 pl-3 text-right text-muted">
+                      Not searched this time
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-3 text-[13px] leading-relaxed text-muted">
+            Find posts asks X up to {status.searches_per_round} times, for up to 20 posts each time. Columns share those evenly. Posts that
+            score {status.score_threshold} or more are shown, up to the daily number you set for each column.
+          </p>
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover>
   )
 }
 

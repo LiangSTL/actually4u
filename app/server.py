@@ -268,6 +268,8 @@ def status():
         "latest_run": db.latest_run(),
         "looking_for": _looking_for if _run_lock.locked() else "",
         "column_minutes": pipeline.column_minutes(settings),
+        "searches_per_round": settings.searches_per_round,
+        "score_threshold": settings.score_threshold,
         "source": settings.x_source,
         "draft_model": settings.draft_model,
         "daily_run_at": settings.daily_run_at,

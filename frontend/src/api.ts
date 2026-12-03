@@ -54,6 +54,8 @@ export type Status = {
   looking_for: string
   column_minutes: number
   run_every_minutes: number
+  searches_per_round: number
+  score_threshold: number
   daily_run_at: string
   latest_run: null | {
     id: number
@@ -63,6 +65,8 @@ export type Status = {
     llm_cost_usd: number
     error: string | null
     summary: string | null
+    /** What each column got. Empty for searches made before this was kept. */
+    columns: { name: string; searches: number; new: number; picked: number }[]
   }
 }
 export type Counts = Partial<Record<'pending' | 'older' | 'sent' | 'skipped', number>>

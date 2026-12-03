@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS runs (
     x_cost_usd REAL DEFAULT 0,
     llm_cost_usd REAL DEFAULT 0,
     error TEXT,
-    summary TEXT                -- what happened, in words for the person
+    summary TEXT,               -- what happened, in words for the person
+    columns TEXT                -- JSON: what each column got, [{name, searches, new, picked}]
 );
 """
 
@@ -100,7 +101,7 @@ class DB:
                 if col not in cols:
                     c.execute(f"ALTER TABLE items ADD COLUMN {col} {kind}")
             cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
-            for col, kind in (("searches", "INTEGER DEFAULT 0"), ("summary", "TEXT")):
+            for col, kind in (("searches", "INTEGER DEFAULT 0"), ("summary", "TEXT"), ("columns", "TEXT")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE runs ADD COLUMN {col} {kind}")
 
@@ -328,7 +329,7 @@ class DB:
     def latest_run(self) -> dict | None:
         with self.conn() as c:
             row = c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 1").fetchone()
-        return dict(row) if row else None
+        return {**dict(row), "columns": json.loads(row["columns"] or "[]")} if row else None
 
     def counts(self, fresh_since: str = "") -> dict:
         """How many posts each page has. Waiting posts made before `fresh_since` count as "older"."""

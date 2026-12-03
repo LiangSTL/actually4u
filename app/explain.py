@@ -32,13 +32,16 @@ def posts(n: int, kind: str = "") -> str:
     return f"{n} {kind}{'post' if n == 1 else 'posts'}"
 
 
-def summary(read: int, new: int, picked: int, held: int, error: str | None) -> str:
-    """One search, for the top of the page. `held`: good posts that did not fit under today's limits."""
+def summary(read: int, new: int, picked: int, held: int, error: str | None, only: str = "") -> str:
+    """One search, for the top of the page. `held`: good posts that did not fit under today's limits.
+    `only`: the one column that was searched."""
     if error and not read and not picked:
         return f"The search did not work. {error}."
     if picked:
-        said = f"Found {posts(picked)} for you" + (f" in {new} new ones." if new else ".")
-        if held:
+        said = f"Found {posts(picked)} for {only or 'you'}" + (f" in {new} new ones." if new else ".")
+        if held and only:
+            said += f" {posts(held, 'more good ')} {'is' if held == 1 else 'are'} ready: press Find more again."
+        elif held:
             said += f" {posts(held, 'more good ')} did not fit under today's limits: press Find more under a column."
     elif held:
         said = f"Your columns are full for today. {posts(held, 'good ')} did not fit: press Find more under a column."

@@ -1,5 +1,6 @@
 """One run: for each direction, read new posts, let Jev pick the ones worth seeing, draft replies."""
 
+import json
 import logging
 import random
 import time
@@ -141,9 +142,11 @@ def plan_round(plan: list[tuple[dict, list[dict]]], searched: dict[str, str], bu
                now: datetime | None = None) -> list[tuple[dict, dict]]:
     """Which searches this round runs, as (direction, search), within `budget` search requests.
 
-    Every search costs money or quota, so a round cannot run everything once the lists grow. Searches that are due go in order of kind (mentions, then tracked accounts, then
-    keywords, then "Top"), and within a kind the one waited longest goes first, so the rest take turns
-    over the next rounds.
+    Every search costs money or quota, so a round cannot run everything once the lists grow. Columns share
+    the requests evenly: the next search always goes to the column that has used the fewest, and what a
+    column has no search for goes to the others. A column starts with a keyword search if it has any, then
+    goes in order of kind (tracked accounts, then keywords, then "Top"), and within a kind the one waited
+    longest goes first, so the rest take turns over the next rounds.
     """
     now = now or datetime.now(timezone.utc)
     due = []
@@ -153,12 +156,29 @@ def plan_round(plan: list[tuple[dict, list[dict]]], searched: dict[str, str], bu
             waited = (now - datetime.fromisoformat(last)).total_seconds() / 60 if last else float("inf")
             if waited >= s["every"]:
                 due.append((s["kind"], -waited, d, s))
+    due.sort(key=lambda x: x[:2])
+    waiting: dict[str, list] = {}
+    for kind, _, d, s in due:
+        waiting.setdefault(d["name"], []).append((kind, d, s))
+    for searches in waiting.values():
+        keyword = next((x for x in searches if x[0] == KEYWORD_SEARCH), None)
+        if keyword:
+            searches.remove(keyword)
+            searches.insert(0, keyword)
+    # Between columns that have used the same, mentions go first, then the one searched longest ago.
+    latest = {d["name"]: max((searched.get(s["key"], "") for s in searches), default="") for d, searches in plan}
+    used = dict.fromkeys(waiting, 0)
     chosen = []
-    for _, _, d, s in sorted(due, key=lambda x: x[:2]):
+    while waiting:
+        name = min(waiting, key=lambda n: (used[n], waiting[n][0][0] != MENTIONS_SEARCH, latest[n]))
+        _, d, s = waiting[name].pop(0)
+        if not waiting[name]:
+            del waiting[name]
         cost = -(-s["limit"] // PAGE)
         if cost <= budget:
             chosen.append((d, s))
             budget -= cost
+            used[name] += cost
     return chosen
 
 
@@ -218,33 +238,34 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
         stats["searches"] = 0
 
         # 1. Read: every direction's searches, before any judging, so posts can be routed by content.
-        found: dict[str, list[dict]] = {}
+        # In the order chosen, so that reaching MAX_POSTS_PER_RUN does not cost the last columns their turn.
+        found: dict[str, list[dict]] = {d["name"]: [] for d, _ in plan}
+        ran = dict.fromkeys(found, 0)
         read_error = None
-        for d, _ in plan:
-            fresh: list[dict] = []
-            for _, s in (c for c in chosen if c[0] is d):
-                if read_error or stats["posts_read"] >= settings.max_posts_per_run:
-                    break
-                if stats["searches"]:
-                    time.sleep(gap(settings))
-                q, top = s["query"], s["top"]
-                # "Top" results are not in time order, so they carry no cursor; dedup below handles repeats.
-                try:
-                    res = source.search(q, None if top or only else db.get_since_id(q), s["limit"], top=top)
-                except Exception as e:
-                    # Usually X's rate limit. The posts already read are stored as seen, so they must still
-                    # be judged this round or they are lost; the searches not run stay due for the next one.
-                    log.warning("run %s: stopped reading after %s searches: %s", run_id, stats["searches"], e)
-                    read_error = explain(e)
-                    break
-                stats["searches"] += 1
-                db.mark_searched(s["key"])
-                stats["posts_read"] += len(res.posts)
-                if res.newest_id and not top:
-                    db.set_since_id(q, res.newest_id)
-                # A post already seen (by another direction or an earlier run) is not judged again.
-                fresh.extend(p for p in db.insert_posts(res.posts) if p["author_username"].lower() != handle)
-            found[d["name"]] = fresh
+        for d, s in chosen:
+            if stats["posts_read"] >= settings.max_posts_per_run:
+                break
+            if stats["searches"]:
+                time.sleep(gap(settings))
+            q, top = s["query"], s["top"]
+            # "Top" results are not in time order, so they carry no cursor; dedup below handles repeats.
+            try:
+                res = source.search(q, None if top or only else db.get_since_id(q), s["limit"], top=top)
+            except Exception as e:
+                # Usually X's rate limit. The posts already read are stored as seen, so they must still
+                # be judged this round or they are lost; the searches not run stay due for the next one.
+                log.warning("run %s: stopped reading after %s searches: %s", run_id, stats["searches"], e)
+                read_error = explain(e)
+                break
+            stats["searches"] += 1
+            ran[d["name"]] += 1
+            db.mark_searched(s["key"])
+            stats["posts_read"] += len(res.posts)
+            if res.newest_id and not top:
+                db.set_since_id(q, res.newest_id)
+            # A post already seen (by another direction or an earlier run) is not judged again.
+            fresh = [p for p in db.insert_posts(res.posts) if p["author_username"].lower() != handle]
+            found[d["name"]] += fresh
             stats["posts_new"] += len(fresh)
 
         # Posts an interrupted round left behind. They count as seen, so no search will bring them back.
@@ -303,9 +324,11 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
             by_direction[d["name"]] = {"new": len(found[d["name"]]), "picked": len(picked)}
             log.info("run %s / %s: %s new, %s picked", run_id, d["name"], len(mine), len(picked))
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
-        held = 0 if only else sum(len(p) for p in spare_posts(db, settings).values())
+        held = sum(len(p) for name, p in spare_posts(db, settings).items() if only in ("", name))
+        columns = [{"name": name, "searches": ran[name], **n} for name, n in by_direction.items()]
         db.finish_run(run_id, status="done", error=read_error, llm_cost_usd=meter.cost_usd, **stats,
-                      summary=summary(stats["posts_read"], stats["posts_new"], stats["picked"], held, read_error))
+                      columns=json.dumps(columns),
+                      summary=summary(stats["posts_read"], stats["posts_new"], stats["picked"], held, read_error, only))
     except Exception as e:
         log.exception("run %s failed", run_id)
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)

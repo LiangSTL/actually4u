@@ -23,6 +23,8 @@ class FakeSource:
 
     def search(self, query, since_id, limit, top=False):
         self.calls.append((query, since_id, top))
+        if query.startswith("@") and not any(query.split()[0] in p["text"] for p in self.posts):
+            return SearchResult(newest_id=max(p["id"] for p in self.posts))  # nobody mentions me
         return SearchResult(posts=self.posts, newest_id=max(p["id"] for p in self.posts))
 
     def replies(self, post_id, limit):
@@ -119,15 +121,44 @@ def test_a_round_spends_its_searches_on_what_is_most_overdue():
                 "(k2) lang:en -is:retweet -is:reply": ago(45)}
     base = 1 + 2 * len(accounts)  # mentions is one request, each account chunk two pages
     keys = [s["key"] for _, s in pipeline.plan_round(plan, searched, budget=base + 1, now=now)]
-    # Mentions first, then every account chunk, then the keyword waited longest: k3 never ran.
-    assert keys[0] == "@me -from:me -is:retweet"
-    assert keys[1:1 + len(accounts)] == accounts
-    assert keys[1 + len(accounts):] == ["(k3) lang:en -is:retweet -is:reply"]
+    # Mentions first, then the column's own turn, the keyword waited longest (k3 never ran), then every account chunk.
+    assert keys == ["@me -from:me -is:retweet", "(k3) lang:en -is:retweet -is:reply", *accounts]
     # More budget brings in k2 (45 minutes ago) before k1 (15 minutes ago), then the "Top" searches
     # that are due: k2 and k3 never ran, k1 ran an hour ago and waits for its three hours.
     keys = [s["key"] for _, s in pipeline.plan_round(plan, searched, budget=99, now=now)]
-    assert keys[1 + len(accounts):] == ["(k3) lang:en -is:retweet -is:reply", "(k2) lang:en -is:retweet -is:reply",
-                                        "(k1) lang:en -is:retweet -is:reply", "top:(k2)", "top:(k3)"]
+    assert keys[2 + len(accounts):] == ["(k2) lang:en -is:retweet -is:reply", "(k1) lang:en -is:retweet -is:reply",
+                                        "top:(k2)", "top:(k3)"]
+
+
+def test_a_long_list_of_accounts_leaves_every_column_a_turn(env):
+    settings, db, judge, drafter, meter, _ = env
+    profile = {"handle": "me", "directions": [
+        {"name": "follow", "accounts": [f"user{i:03d}" for i in range(300)]},
+        {"name": "b", "accounts": ["ann"], "keywords": ["k1", "k2"]},
+        {"name": "c", "keywords": ["k3"]}]}
+    plan = [(d, pipeline.build_queries(d)) for d in pipeline.directions(profile)]
+    chosen = pipeline.plan_round(plan, {}, budget=9)
+    assert [d["name"] for d, _ in chosen[:4]] == [pipeline.MENTIONS, "follow", "b", "c"]
+    assert chosen[2][1]["kind"] == pipeline.KEYWORD_SEARCH  # not b's one account
+    # Too little for everyone: the column left out goes first next time.
+    few = pipeline.plan_round(plan, {}, budget=4)
+    assert "c" not in [d["name"] for d, _ in few]
+    ran = {s["key"]: "2026-11-02T15:00:00+00:00" for _, s in few}
+    assert "c" in [d["name"] for d, _ in pipeline.plan_round(plan, ran, budget=4)]
+
+
+def test_columns_share_a_round_evenly():
+    profile = {"handle": "me", "directions": [
+        {"name": "follow", "accounts": [f"user{i:03d}" for i in range(600)]},
+        {"name": "b", "keywords": [f"b{i}" for i in range(9)]},
+        {"name": "c", "keywords": [f"c{i}" for i in range(9)]},
+        {"name": "small", "keywords": ["k"]}]}
+    plan = [(d, pipeline.build_queries(d)) for d in pipeline.directions(profile)]
+    used = {}
+    for d, s in pipeline.plan_round(plan, {}, budget=27):
+        used[d["name"]] = used.get(d["name"], 0) + s["limit"] // pipeline.PAGE
+    # Mentions and "small" have one and two searches; what they leave is split between the others.
+    assert used == {pipeline.MENTIONS: 1, "small": 2, "follow": 8, "b": 8, "c": 8}
 
 
 def test_directions_can_be_switched_off():
@@ -785,11 +816,20 @@ def test_old_posts_are_neither_scored_nor_drafted(env):
     assert not judge.calls and not db.list_items("pending")
 
 
+def test_a_search_says_what_each_column_got(env):
+    settings, db, judge, drafter, meter, _ = env
+    db.save_profile({"handle": "me", "directions": [{"name": "a", "keywords": ["agents"]}, {"name": "b"}]})
+    pipeline.run(db, settings, FakeSource([post(id="1", author_username="ann", text="agents")]), judge, drafter, meter)
+    got = {c["name"]: (c["searches"] > 0, c["new"], c["picked"]) for c in db.latest_run()["columns"]}
+    assert got == {"a": (True, 1, 1), "b": (False, 0, 0), pipeline.MENTIONS: (True, 0, 0)}
+
+
 def test_every_outcome_is_said_in_words():
     import openai
     from app.explain import explain, summary
     assert summary(0, 0, 0, 0, "X asks for a break") == "The search did not work. X asks for a break."
     assert summary(9, 9, 1, 0, None) == "Found 1 post for you in 9 new ones."
+    assert summary(9, 9, 5, 2, None, "AI") == "Found 5 posts for AI in 9 new ones. 2 more good posts are ready: press Find more again."
     assert summary(9, 9, 2, 0, "Oops") == "Found 2 posts for you in 9 new ones. It stopped early. Oops."
     assert "full for today" in summary(9, 9, 0, 3, None)
     assert "worth your time" in summary(9, 9, 0, 0, None)
