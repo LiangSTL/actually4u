@@ -1,0 +1,20 @@
+# Used by the Deploy to Render button in README.md. Render asks for every value marked sync: false.
+services:
+  - type: web
+    name: actually4u
+    runtime: docker
+    plan: starter # disks need a paid plan; without one, settings are lost on every restart
+    healthCheckPath: /
+    disk:
+      name: data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: APP_PASSWORD # make up a long one; you sign in with it
+        sync: false
+      - key: X_BEARER_TOKEN # https://console.x.com
+        sync: false
+      - key: JEV_API_KEY # https://typesafe.ai
+        sync: false
+      - key: AI_API_KEY # from platform.openai.com or platform.claude.com
+        sync: false

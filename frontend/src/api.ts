@@ -1,0 +1,119 @@
+export type Draft = { text: string; mode: string; context_used: string }
+export type Reply = { id: string; author_username: string; author_name: string; text: string }
+export type Action = 'reply' | 'repost'
+export type Item = {
+  post_id: string
+  score: number
+  reason: string
+  drafts: Draft[]
+  thread: Reply[]
+  status: string
+  final_text: string | null
+  skip_reason: string | null
+  decided_at: string | null
+  direction: string | null
+  heat: number | null
+  action: Action | null
+  suggested_action: Action | null
+  author_username: string
+  author_name: string
+  text: string
+  post_created_at: string
+  url: string
+  likes: number
+  replies: number
+}
+export type Direction = {
+  name: string
+  enabled: boolean
+  want: string
+  reply_style: string
+  accounts: string[]
+  keywords: string[]
+  use_following: boolean
+  per_day: number
+}
+export type Profile = {
+  handle: string
+  language: string
+  about_me: string
+  background: string
+  never_say: string
+  voice: string
+  sample_posts: string[]
+  following: string[]
+  sample_pairs?: unknown[]
+  mentions_per_day: number
+  mentions_enabled?: boolean
+  directions: Direction[]
+}
+export type Status = {
+  running: boolean
+  run_every_minutes: number
+  daily_run_at: string
+  latest_run: null | {
+    status: string
+    finished_at: string | null
+    posts_new: number
+    picked: number
+    x_cost_usd: number
+    llm_cost_usd: number
+    error: string | null
+  }
+}
+export type Counts = Partial<Record<'pending' | 'older' | 'sent' | 'skipped', number>>
+
+export class SignedOut extends Error {}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (res.status === 401) {
+    window.dispatchEvent(new Event('signed-out'))
+    throw new SignedOut('Sign in first')
+  }
+  if (!res.ok) {
+    const detail = (await res.json().catch(() => ({}))).detail
+    throw new Error(typeof detail === 'string' ? detail : `Something went wrong (${res.status})`)
+  }
+  return res.json()
+}
+
+export const api = {
+  login: (password: string) => call('POST', '/login', { password }),
+  queue: (status: string) => call<{ items: Item[]; counts: Counts; spare: Record<string, number> }>('GET', `/queue?status=${status}`),
+  status: () => call<Status>('GET', '/status'),
+  more: (direction: string) => call<{ added: number }>('POST', '/more', { direction }),
+  run: () => call<{ started: boolean; message?: string }>('POST', '/run'),
+  send: (id: string, text: string, action: Action) =>
+    call<{ intent_url: string }>('POST', `/items/${id}/send`, { text, action }),
+  skip: (id: string, reason = '') => call('POST', `/items/${id}/skip`, { reason }),
+  restore: (id: string) => call('POST', `/items/${id}/restore`),
+  redraft: (id: string, hint: string) => call<{ drafts: Draft[] }>('POST', `/items/${id}/redraft`, { hint }),
+  profile: () => call<Profile>('GET', '/profile'),
+  saveProfile: (p: Profile) => call<Profile>('PUT', '/profile', p),
+  suggest: (d: Direction) =>
+    call<{ queries: { query: string }[] }>('POST', '/directions/suggest-keywords', {
+      name: d.name,
+      want: d.want.trim() || d.name,
+      existing: d.keywords,
+    }),
+  answers: (text: string) => call<Profile>('POST', '/setup/answers', { text }),
+}
+
+export function ago(iso: string | null) {
+  if (!iso) return ''
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+  if (mins < 60) return `${mins}m`
+  if (mins < 60 * 24) return `${Math.round(mins / 60)}h`
+  return `${Math.round(mins / 1440)}d`
+}
+
+export const compact = (n: number) =>
+  new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(n || 0)
+
+// X counts a link as 23 characters.
+export const xLength = (text: string) => text.replace(/https?:\/\/\S+/g, 'x'.repeat(23)).length

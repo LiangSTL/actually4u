@@ -1,0 +1,68 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+/* Cool paper, near-ink text, one teal accent. */
+:root,
+[data-theme="light"] {
+  --radius: 0.625rem;
+  --field-radius: 0.5rem;
+  --background: #f3f4f6;
+  --foreground: #141a21;
+  --surface: #ffffff;
+  --default: #eff1f4; /* fields, quiet buttons */
+  --muted: #5d6673;
+  --border: #e2e5ea;
+  --separator: #e8eaee;
+  --accent: #0e6f62;
+  --accent-foreground: #ffffff;
+  --focus: #0e6f62;
+  --link: #0e6f62;
+  --reply: #eef5f3; /* what you are about to say */
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+[data-theme="dark"] {
+  --background: #101416;
+  --foreground: #e9edef;
+  --surface: #191e21;
+  --default: #252c30;
+  --muted: #98a3ab;
+  --border: #2a3136;
+  --separator: #262d31;
+  --accent: #4fb8a7;
+  --accent-foreground: #06211d;
+  --focus: #4fb8a7;
+  --link: #4fb8a7;
+  --reply: #1a2b29;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --color-reply: var(--reply);
+}
+
+html,
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Grows with the text; browsers without field-sizing keep the rows set on the element. */
+.draft {
+  field-sizing: content;
+  resize: none;
+}
+
+@keyframes settle {
+  from { transform: scaleY(1.6); opacity: 0.4; }
+}
+.settle {
+  animation: settle 180ms ease-out;
+  transform-origin: top;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settle { animation: none; }
+}
