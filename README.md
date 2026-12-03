@@ -4,7 +4,7 @@
 
 Say what you want to see in plain English. Actually 4u searches X, scores every post it finds, and keeps the ones worth your time.
 
-[![Watch the 38-second video](docs/video.jpg)](https://github.com/LiangSTL/actually4u/blob/main/docs/video.mp4)
+[![Watch the 38-second video](docs/video.jpg)](https://liangstl.github.io/actually4u/video.mp4)
 
 - **You decide what you see.** Make a column for anything, such as "designers looking for a job", and every post comes with one sentence on why
   it is there.
