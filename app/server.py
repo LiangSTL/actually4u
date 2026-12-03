@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from . import pipeline, setup
 from .config import ROOT, load_settings
 from .db import DB
-from .jev import JevTriage
+from .judge import make_judge
 from .llm import Meter, make_drafter
 from .sources import make_source
 from .suggest import suggest_queries
@@ -36,7 +36,7 @@ def _run_once() -> None:
         return
     try:
         meter = Meter()
-        pipeline.run(db, settings, make_source(settings), JevTriage(settings.jev_api_key, settings.jev_model, meter),
+        pipeline.run(db, settings, make_source(settings), make_judge(settings, meter),
                      make_drafter(settings, meter), meter)
     except Exception:
         log.exception("run failed")
@@ -140,9 +140,8 @@ class SendBody(BaseModel):
 def intent_url(post_id: str, post_url: str, action: str, text: str) -> str:
     """Where the person finishes on X; nothing is posted by this app."""
     if action == "repost":
-        # X has no link that opens a quote with text filled in. Open the post itself; the page copies the
-        # text, and the person quotes it with X's own Repost > Quote.
-        return post_url
+        # X has no link for quoting, but shows a post that ends with another post's address as a quote of it.
+        return "https://x.com/intent/tweet?" + urlencode({"text": f"{text}\n{post_url}"})
     return "https://x.com/intent/tweet?" + urlencode({"in_reply_to": post_id, "text": text})
 
 

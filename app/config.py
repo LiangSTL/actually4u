@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import providers
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -21,6 +23,8 @@ def _load_dotenv(path: Path) -> None:
 @dataclass(frozen=True)
 class Settings:
     draft_model: str
+    score_model: str
+    ai_base_url: str
     jev_api_key: str
     jev_model: str
     x_source: str
@@ -42,16 +46,22 @@ def load_settings() -> Settings:
     _load_dotenv(ROOT / ".env")
     env = os.environ.get
     # One key is enough: which company it belongs to shows in how it starts.
-    if key := env("AI_API_KEY", "").strip():
-        os.environ["ANTHROPIC_API_KEY" if key.startswith("sk-ant-") else "OPENAI_API_KEY"] = key
-    claude_only = env("ANTHROPIC_API_KEY") and not env("OPENAI_API_KEY")
+    base_url = env("AI_BASE_URL", "").strip()
+    if (key := env("AI_API_KEY", "").strip()) and not base_url:
+        provider = providers.for_key(key)
+        os.environ[provider.key] = key
+    else:
+        provider = next((p for p in (providers.OPENAI, *providers.ALL) if env(p.key)), providers.OPENAI)
+    draft_model = env("DRAFT_MODEL") or ("" if base_url else provider.draft_model)
 
     def path(value: str) -> Path:
         p = Path(value)
         return p if p.is_absolute() else ROOT / p
 
     return Settings(
-        draft_model=env("DRAFT_MODEL") or ("claude-opus-5-5" if claude_only else "gpt-5.5"),
+        draft_model=draft_model,
+        score_model=env("SCORE_MODEL") or (draft_model if base_url else providers.for_model(draft_model).score_model),
+        ai_base_url=base_url,
         jev_api_key=env("JEV_API_KEY", ""),
         jev_model=env("JEV_MODEL", "jev-latest"),
         x_source=env("X_SOURCE", "x_api"),

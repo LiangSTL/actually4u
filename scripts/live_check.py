@@ -1,6 +1,6 @@
 """Run the real judge and drafter on a JSON file of posts, without reading X. Uses your saved profile.
 
-    JEV_API_KEY=... OPENAI_API_KEY=... python scripts/live_check.py posts.json [--draft-top 3]
+    AI_API_KEY=... python scripts/live_check.py posts.json [--draft-top 3]
 
 Prints each post's score, the drafts for the best ones, and what the run cost. The posts file is a
 list of {id, author_username, author_name, author_followers, text}; replies are not fetched.
@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import pipeline, prompts, scoring  # noqa: E402
 from app.config import load_settings  # noqa: E402
 from app.db import DB  # noqa: E402
-from app.jev import JevTriage  # noqa: E402
+from app.judge import make_judge  # noqa: E402
 from app.llm import Meter, make_drafter  # noqa: E402
 
 
@@ -36,13 +36,13 @@ def main() -> None:
     print(f"== direction: {direction['name']}")
     about = prompts.profile_block(profile, direction["want"]) + "\n\n" + prompts.context_block(profile)
     t0 = time.time()
-    answers = JevTriage(settings.jev_api_key, settings.jev_model, judge_meter).judge_posts(about, posts)
+    answers = make_judge(settings, judge_meter).judge_posts(about, posts)
     scores = {pid: scoring.final_score(a, scoring.heat(p)) for p in posts if (pid := p["id"]) in answers
               for a in [answers[pid]]}
     judge_secs = time.time() - t0
 
     ranked = sorted(posts, key=lambda p: scores.get(p["id"], -1), reverse=True)
-    print(f"== Jev scored {len(scores)}/{len(posts)} posts in {judge_secs:.1f}s")
+    print(f"== Scored {len(scores)}/{len(posts)} posts in {judge_secs:.1f}s")
     for p in ranked:
         print(f"{scores.get(p['id'], '--'):>4}  @{p['author_username']}: {' '.join(p['text'].split())[:90]}")
 
@@ -62,7 +62,7 @@ def main() -> None:
 
     n = len(posts)
     d = min(args.draft_top, n)
-    print(f"\n== cost: Jev ${judge_meter.cost_usd:.5f} for {n} posts "
+    print(f"\n== cost: scoring ${judge_meter.cost_usd:.5f} for {n} posts "
           f"({judge_meter.input_tokens / max(1, judge_meter.calls):.0f} tokens/post); "
           f"{settings.draft_model} ${draft_meter.cost_usd:.5f} for {d} posts "
           f"({draft_meter.input_tokens / max(1, d):.0f} in / {draft_meter.output_tokens / max(1, d):.0f} out per post)")

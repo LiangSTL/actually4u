@@ -234,7 +234,8 @@ def test_send_opens_the_right_x_intent(env, monkeypatch):
 
     assert go("301", text="hello & welcome") == (
         "x.com/intent/tweet", {"in_reply_to": ["301"], "text": ["hello & welcome"]})
-    assert go("302", text="my take", action="repost") == ("x.com/alice/status/302", {})
+    assert go("302", text="my take", action="repost") == (
+        "x.com/intent/tweet", {"text": ["my take\nhttps://x.com/alice/status/302"]})
     assert db.get_item("301")["status"] == "sent" and db.get_item("302")["action"] == "repost"
     assert client.post("/api/items/301/send", json={"text": " "}).status_code == 400
     assert client.post("/api/items/301/send", json={"text": "x", "action": "like"}).status_code == 422
@@ -643,23 +644,65 @@ def test_find_posts_says_which_keys_are_missing(env, monkeypatch):
     from app import server
     settings, db, *_ = env
     monkeypatch.setattr(server, "db", db)
-    monkeypatch.setattr(server, "settings", replace(settings, x_source="x_api", x_bearer_token="", jev_api_key="k",
+    monkeypatch.setattr(server, "settings", replace(settings, x_source="x_api", x_bearer_token="", jev_api_key="",
                                                     draft_model="gpt-5.5", app_password=""))
     monkeypatch.setenv("OPENAI_API_KEY", "k")
     r = TestClient(server.app).post("/api/run")
     assert r.status_code == 400 and "X_BEARER_TOKEN" in r.json()["detail"] and "JEV" not in r.json()["detail"]
 
 
-def test_one_ai_key_picks_the_matching_model(monkeypatch):
-    for name in ("AI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DRAFT_MODEL"):
+AI_SETTINGS = ("AI_API_KEY", "AI_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+               "DRAFT_MODEL", "SCORE_MODEL", "JEV_API_KEY")
+
+
+@pytest.mark.parametrize("key, draft, score, kept_in", [
+    ("sk-ant-x", "claude-opus-5-5", "claude-haiku-5-5", "ANTHROPIC_API_KEY"),
+    ("sk-or-x", "anthropic/claude-opus-5.5", "anthropic/claude-haiku-5.5", "OPENROUTER_API_KEY"),
+    ("AIzaX", "gemini-4-hydrogen", "gemini-3.5-flash-lite", "GEMINI_API_KEY"),
+    ("sk-proj-x", "gpt-5.5", "gpt-6-luna", "OPENAI_API_KEY"),
+])
+def test_one_ai_key_is_enough(monkeypatch, key, draft, score, kept_in):
+    import os
+    from app.judge import ModelJudge, make_judge
+    from app.setup import keys
+    for name in AI_SETTINGS:
         monkeypatch.setenv(name, "")
-    monkeypatch.setenv("AI_API_KEY", "sk-ant-x")
-    assert load_settings().draft_model == "claude-opus-5-5"
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
-    monkeypatch.setenv("AI_API_KEY", "sk-proj-x")
-    assert load_settings().draft_model == "gpt-5.5"
-    monkeypatch.setenv("DRAFT_MODEL", "gpt-5.4-mini")
-    assert load_settings().draft_model == "gpt-5.4-mini"
+    monkeypatch.setenv("AI_API_KEY", key)
+    settings = load_settings()
+    assert (settings.draft_model, settings.score_model, os.environ[kept_in]) == (draft, score, key)
+    assert keys(settings)[1][1]
+    judge = make_judge(settings, Meter())
+    assert isinstance(judge, ModelJudge) and judge.asker.model == score
+    monkeypatch.setenv("DRAFT_MODEL", "my-choice")
+    assert load_settings().draft_model == "my-choice"
+
+
+def test_any_other_provider_by_its_address(monkeypatch):
+    from app.llm import make_drafter
+    from app.setup import keys
+    for name in AI_SETTINGS:
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("AI_BASE_URL", "http://localhost:11434/v1")
+    assert not keys(load_settings())[1][1]  # nobody can guess which model is there
+    monkeypatch.setenv("DRAFT_MODEL", "qwen/local")
+    settings = load_settings()
+    assert keys(settings)[1][1] and settings.score_model == "qwen/local"
+    assert str(make_drafter(settings, Meter()).client.base_url) == "http://localhost:11434/v1/"
+
+
+def test_an_ordinary_model_scores_posts():
+    from app.judge import ModelJudge
+
+    class Asker:
+        def ask_json(self, *, system, user, schema, name):
+            if "broken" in user:
+                raise RuntimeError("no answer")
+            assert "ABOUT" in system
+            return {"posts": [{"number": 1, "worth_seeing": 80, "on_topic": 120, "repost_better": 0},
+                              {"number": 99, "worth_seeing": 1, "on_topic": 1, "repost_better": 1}]}
+    posts = [post(id=str(i), author_username="a", text="broken" if i == 10 else "x") for i in range(11)]
+    got = ModelJudge(Asker()).judge_posts("ABOUT", posts)
+    assert got == {"0": {"worth_seeing": {"noul": 0.8}, "on_topic": {"noul": 1.0}, "repost_better": {"noul": 0.0}}}
 
 
 def test_following_is_read_once_when_it_costs_money(env):

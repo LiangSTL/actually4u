@@ -68,7 +68,7 @@ function AskLine(props: { label: string; placeholder: string; submit: string; on
   const [value, setValue] = useState('')
   return (
     <form
-      className="flex gap-2"
+      className="flex flex-wrap gap-2"
       onSubmit={(e) => {
         e.preventDefault()
         props.onSubmit(value.trim())
@@ -147,19 +147,17 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
     // A quote carries the post's link, which counts too.
     const limit = action === 'repost' ? 256 : 280
     if (length > limit) return toast.danger(`That is ${length - limit} characters too long`)
-    // Browsers allow the clipboard and a new tab only inside the click itself.
-    const copied =
-      action === 'repost' && navigator.clipboard
-        ? navigator.clipboard.writeText(text).then(() => true, () => false)
-        : Promise.resolve(false)
+    // Browsers allow a new tab only inside the click itself.
     const tab = window.open('about:blank', '_blank')
     try {
       const { intent_url } = await api.send(item.post_id, text, action)
       if (tab) tab.location.href = intent_url
       else window.location.href = intent_url
-      if (action === 'reply') toast.success('Your reply is filled in on X. Press Reply there to post it.')
-      else if (await copied) toast.success('Text copied. On X, choose Repost, then Quote, and paste.')
-      else toast.warning('Could not copy the text. Copy it from the Done tab, then quote the post on X.')
+      toast.success(
+        action === 'reply'
+          ? 'Your reply is filled in on X. Press Reply there to post it.'
+          : 'Your post is filled in on X. Press Post there; the link at the end becomes the quote.',
+      )
       onSent()
     } catch (e) {
       tab?.close()
@@ -247,43 +245,43 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
             />
             {busy && <Spinner size="sm" className="absolute top-2.5 right-2.5" />}
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2 empty:hidden">
-            {drafts.length > 1 && (
-              <ToggleButtonGroup
-                size="sm"
-                isDetached
-                disallowEmptySelection
-                selectionMode="single"
-                aria-label="Draft"
-                selectedKeys={[String(pick)]}
-                onSelectionChange={(keys) => choose(Number([...keys][0]))}
-              >
-                {drafts.map((_, i) => (
-                  <ToggleButton key={i} id={String(i)}>
-                    {label(drafts, i)}
-                  </ToggleButton>
-                ))}
-              </ToggleButtonGroup>
-            )}
-            {length > 200 && <span className={`ml-auto text-[13px] ${length > 280 ? 'font-semibold text-danger' : 'text-muted'}`}>{280 - length}</span>}
-          </div>
-          {drafts[pick]?.context_used && <p className="mt-1.5 text-[13px] leading-snug text-muted">Draws on: {drafts[pick].context_used}</p>}
-          <div className="mt-3">
+          <div className="mt-2">
             {asking ? (
               <AskLine label="How to change it" placeholder="Shorter, less formal…" submit="Rewrite" onSubmit={rewrite} onCancel={() => setAsking(false)} />
             ) : (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant={suggested === 'reply' ? 'primary' : 'tertiary'} onPress={() => send('reply')}>
-                  Reply
-                </Button>
-                <Button size="sm" variant={suggested === 'repost' ? 'primary' : 'tertiary'} onPress={() => send('repost')}>
-                  Repost
-                </Button>
-                <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => setAsking(true)} className="ml-auto text-muted">
+              <div className="flex flex-wrap items-center gap-1">
+                {drafts.length > 1 && (
+                  <ToggleButtonGroup
+                    size="sm"
+                    isDetached
+                    disallowEmptySelection
+                    selectionMode="single"
+                    aria-label="Draft"
+                    selectedKeys={[String(pick)]}
+                    onSelectionChange={(keys) => choose(Number([...keys][0]))}
+                  >
+                    {drafts.map((_, i) => (
+                      <ToggleButton key={i} id={String(i)}>
+                        {label(drafts, i)}
+                      </ToggleButton>
+                    ))}
+                  </ToggleButtonGroup>
+                )}
+                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => setAsking(true)}>
                   Rewrite
                 </Button>
+                {length > 200 && <span className={`ml-auto text-[13px] ${length > 280 ? 'font-semibold text-danger' : 'text-muted'}`}>{280 - length}</span>}
               </div>
             )}
+          </div>
+          {drafts[pick]?.context_used && <p className="mt-1.5 text-[13px] leading-snug text-muted">Draws on: {drafts[pick].context_used}</p>}
+          <div className="mt-4 flex gap-2">
+            <Button size="sm" variant={suggested === 'reply' ? 'primary' : 'tertiary'} onPress={() => send('reply')}>
+              Reply
+            </Button>
+            <Button size="sm" variant={suggested === 'repost' ? 'primary' : 'tertiary'} onPress={() => send('repost')}>
+              Quote
+            </Button>
           </div>
         </div>
       </div>

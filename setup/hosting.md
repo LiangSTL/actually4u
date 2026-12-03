@@ -35,7 +35,7 @@ railway link --service actually4u
 railway volume add --mount-path /app/data
 ```
 
-In the Railway dashboard, open the service's Variables and add `APP_PASSWORD`, `X_BEARER_TOKEN`, `JEV_API_KEY` and `AI_API_KEY`. Then:
+In the Railway dashboard, open the service's Variables and add `APP_PASSWORD`, `X_BEARER_TOKEN` and `AI_API_KEY`. Then:
 
 ```bash
 railway up

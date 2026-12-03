@@ -5,14 +5,16 @@ import os
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import sources
+from . import providers, sources
 
 
 def keys(settings) -> list[tuple[str, bool]]:
     """What has to be configured before a search can run, and whether it is there."""
-    drafting = "ANTHROPIC_API_KEY" if settings.draft_model.startswith("claude-") else "OPENAI_API_KEY"
-    return [sources.ready(settings), ("JEV_API_KEY", bool(settings.jev_api_key)),
-            (f"AI_API_KEY for {settings.draft_model}", bool(os.environ.get(drafting)))]
+    if settings.ai_base_url:
+        ai = ("DRAFT_MODEL, the model to use at AI_BASE_URL", bool(settings.draft_model))
+    else:
+        ai = (f"AI_API_KEY for {settings.draft_model}", bool(os.environ.get(providers.for_model(settings.draft_model).key)))
+    return [sources.ready(settings), ai]
 
 
 class Direction(BaseModel):

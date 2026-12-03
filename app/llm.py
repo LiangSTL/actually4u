@@ -1,7 +1,10 @@
-"""Model calls that return JSON, with cost tracking. Drafting can run on OpenAI or Claude."""
+"""Model calls that return JSON, with cost tracking. app/providers.py lists who can be behind it."""
 
 import json
+import os
 from dataclasses import dataclass
+
+from . import providers
 
 # $ per 1M tokens (input, output). Cached input is billed at CACHE_READ_FACTOR of input.
 PRICES = {
@@ -9,9 +12,14 @@ PRICES = {
     "gpt-5-nano": (0.05, 0.40),
     "gpt-5.4-mini": (0.75, 4.50),
     "gpt-5.5": (5.00, 30.00),
+    "gpt-6-luna": (0.10, 0.50),
+    "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
+    "anthropic/claude-opus-5.5": (4.00, 20.00),
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
     "jev-latest": (0.042, 0.0),
 }
 CACHE_READ_FACTOR = 0.1
@@ -47,10 +55,13 @@ class Meter:
 
 
 class OpenAIDrafter:
-    def __init__(self, model: str, client=None, meter: Meter | None = None):
+    """OpenAI, and everyone else who speaks its format."""
+
+    def __init__(self, model: str, client=None, meter: Meter | None = None, effort: str | None = "low"):
         if client is None:
             from openai import OpenAI
             client = OpenAI()
+        self.extra = {"reasoning_effort": effort} if effort else {}
         self.client = client
         self.model = model
         self.meter = meter or Meter()
@@ -60,7 +71,7 @@ class OpenAIDrafter:
             model=self.model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             response_format={"type": "json_schema", "json_schema": {"name": name, "schema": schema, "strict": True}},
-            reasoning_effort="low",
+            **self.extra,
         )
         u = response.usage
         cached = getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0) or 0
@@ -106,7 +117,16 @@ class ClaudeDrafter:
         return json.loads(next(b.text for b in response.content if b.type == "text"))
 
 
-def make_drafter(settings, meter: Meter):
-    if settings.draft_model.startswith("claude-"):
-        return ClaudeDrafter(settings.draft_model, meter=meter)
-    return OpenAIDrafter(settings.draft_model, meter=meter)
+def make_drafter(settings, meter: Meter, model: str = ""):
+    model = model or settings.draft_model
+    if settings.ai_base_url:
+        from openai import OpenAI
+        client = OpenAI(base_url=settings.ai_base_url, api_key=os.environ.get("AI_API_KEY") or "none")
+        return OpenAIDrafter(model, client, meter, effort=None)  # not every model there can reason
+    provider = providers.for_model(model)
+    if provider is providers.ANTHROPIC:
+        return ClaudeDrafter(model, meter=meter)
+    if provider.base_url:
+        from openai import OpenAI
+        return OpenAIDrafter(model, OpenAI(base_url=provider.base_url, api_key=os.environ.get(provider.key)), meter)
+    return OpenAIDrafter(model, meter=meter)

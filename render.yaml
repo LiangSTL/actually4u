@@ -14,7 +14,5 @@ services:
         sync: false
       - key: X_BEARER_TOKEN # https://console.x.com
         sync: false
-      - key: JEV_API_KEY # https://typesafe.ai
-        sync: false
-      - key: AI_API_KEY # from platform.openai.com or platform.claude.com
+      - key: AI_API_KEY # from OpenAI, Anthropic, Google or OpenRouter
         sync: false

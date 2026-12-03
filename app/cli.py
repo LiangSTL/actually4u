@@ -53,11 +53,10 @@ def main() -> None:
             raise SystemExit("HOST makes the page reachable from other devices; set APP_PASSWORD first.")
         uvicorn.run("app.server:app", host=settings.host, port=args.port)
     elif args.cmd == "run":
-        from .jev import JevTriage
+        from .judge import make_judge
         from .llm import Meter, make_drafter
         meter = Meter()
-        judge = JevTriage(settings.jev_api_key, settings.jev_model, meter)
-        stats = pipeline.run(db, settings, sources.make_source(settings), judge, make_drafter(settings, meter), meter)
+        stats = pipeline.run(db, settings, sources.make_source(settings), make_judge(settings, meter), make_drafter(settings, meter), meter)
         print(json.dumps(stats, indent=2))
     elif args.cmd == "check":
         raise SystemExit(0 if check(settings, pipeline.load_profile(db)) else 1)
