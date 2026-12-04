@@ -156,8 +156,8 @@ function Desk() {
 
   return (
     <div className={`flex flex-col ${view === 'settings' ? 'min-h-dvh' : 'h-dvh'}`}>
-      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border bg-surface px-4 py-2.5 sm:px-6">
-        <h1 className="text-[17px] font-semibold tracking-tight">Actually 4u</h1>
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border bg-surface px-4 py-2.5 max-sm:gap-x-2 sm:px-6">
+        <h1 className={`text-[17px] font-semibold tracking-tight ${status?.running || status?.latest_run?.summary ? 'max-sm:sr-only' : ''}`}>Actually 4u</h1>
         <Tabs selectedKey={view} onSelectionChange={(k) => setView(k as View)} className="max-md:order-last max-md:w-full">
           <Tabs.ListContainer>
             <Tabs.List aria-label="Pages">
@@ -193,7 +193,7 @@ function RunNote({ status }: { status: Status | null }) {
   }
   if (!text) return <div className="flex-1 max-lg:hidden" />
   return (
-    <div className="min-w-0 flex-1 text-[13px] leading-snug text-balance text-muted max-lg:order-last max-lg:basis-full lg:text-right">
+    <div className="min-w-0 flex-1 text-[13px] leading-snug text-balance text-muted max-sm:text-xs sm:max-lg:order-last sm:max-lg:basis-full lg:text-right">
       <span role="status">{text}</span>
       {!status!.running && !!r?.columns.length && <RunDetails status={status!} columns={r.columns} />}
     </div>

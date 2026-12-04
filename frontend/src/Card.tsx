@@ -190,7 +190,7 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
   return (
     <article className="relative rounded-xl border border-border bg-surface p-4">
       {item.reason && isLong(item.text) && <p className="mb-3 pr-8 text-[13px] leading-snug text-muted">{item.reason}</p>}
-      <CloseButton aria-label={`Skip the post by @${item.author_username}`} onPress={onSkip} className="absolute top-3 right-3" />
+      <CloseButton aria-label={`Skip the post by @${item.author_username}`} onPress={onSkip} className="absolute top-3 right-3 max-sm:top-2 max-sm:right-2 max-sm:size-8" />
 
       <div className="flex gap-3">
         <div className="flex flex-col items-center">
@@ -241,7 +241,7 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
           <div className="min-w-0 flex-1">
             <div className="relative">
               <textarea
-                className="draft block w-full rounded-lg bg-reply px-3 py-2.5 text-[15px] leading-[1.45] outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                className="draft block w-full rounded-lg bg-reply px-3 py-2.5 text-[15px] leading-[1.45] outline-none max-sm:text-base focus-visible:ring-2 focus-visible:ring-focus"
                 aria-label={`Your reply to @${item.author_username}`}
                 placeholder="Write your reply"
                 rows={2}

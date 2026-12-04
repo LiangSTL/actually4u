@@ -1,8 +1,9 @@
 import { Button, Spinner, toast } from '@heroui/react'
-import { useRef, useState, type PointerEvent as Press } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as Press } from 'react'
 
 import { api, minutes, type Direction, type Item, type Status } from './api'
 import { Card, SkippedStrip } from './Card'
+import ColumnTabs from './ColumnTabs'
 
 const MENTIONS = 'Mentions'
 const PAGE = 15
@@ -25,6 +26,8 @@ export default function Board({ items, columns, arranged = [], onArrange, ...sha
   const order = moved ?? [...all].sort((a, b) => place(a) - place(b))
   const [dragging, setDragging] = useState('')
   const main = useRef<HTMLElement>(null)
+  const [waiting, setWaiting] = useState<Record<string, number>>({})
+  const onWaiting = useCallback((name: string, n: number) => setWaiting((old) => ({ ...old, [name]: n })), [])
 
   const shift = (from: string[], name: string, to: number) => {
     const next = from.filter((n) => n !== name)
@@ -69,23 +72,27 @@ export default function Board({ items, columns, arranged = [], onArrange, ...sha
   }
 
   return (
-    <main
-      ref={main}
-      className="grid min-h-0 flex-1 auto-cols-[min(100%,24rem)] grid-flow-col gap-4 overflow-x-auto px-4 max-sm:snap-x max-sm:snap-mandatory sm:auto-cols-[minmax(23rem,1fr)] sm:px-6"
-    >
-      {all.map((name) => (
-        <Column
-          key={name}
-          name={name}
-          place={order.indexOf(name)}
-          dragging={dragging === name}
-          handle={onArrange && all.length > 1 ? { onPointerDown: drag(name), nudge: (by) => nudge(name, by) } : undefined}
-          items={items.filter((i) => of(i) === name)}
-          keep={columns.find((d) => d.name === name)?.keep}
-          {...shared}
-        />
-      ))}
-    </main>
+    <>
+      <ColumnTabs board={main} columns={order.map((name) => ({ name, count: waiting[name] ?? 0 }))} />
+      <main
+        ref={main}
+        className="grid min-h-0 flex-1 auto-cols-[100%] grid-flow-col gap-4 overflow-x-auto px-4 max-sm:[scrollbar-width:none] max-sm:snap-x max-sm:snap-mandatory sm:auto-cols-[minmax(23rem,1fr)] sm:px-6"
+      >
+        {all.map((name) => (
+          <Column
+            key={name}
+            name={name}
+            place={order.indexOf(name)}
+            dragging={dragging === name}
+            handle={onArrange && all.length > 1 ? { onPointerDown: drag(name), nudge: (by) => nudge(name, by) } : undefined}
+            items={items.filter((i) => of(i) === name)}
+            keep={columns.find((d) => d.name === name)?.keep}
+            onWaiting={onWaiting}
+            {...shared}
+          />
+        ))}
+      </main>
+    </>
   )
 }
 
@@ -98,15 +105,17 @@ function Column({
   place,
   dragging,
   handle,
+  onWaiting,
   onCount,
   search,
-}: { name: string; items: Item[]; keep?: number; place: number; dragging: boolean; handle?: Handle } & Shared) {
+}: { name: string; items: Item[]; keep?: number; place: number; dragging: boolean; handle?: Handle; onWaiting: (name: string, n: number) => void } & Shared) {
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [sent, setSent] = useState<Set<string>>(new Set())
   const [shown, setShown] = useState(PAGE)
   const left = items.filter((i) => !sent.has(i.post_id))
   const looking = search?.status?.looking_for === name
   const waiting = left.filter((i) => !skipped.has(i.post_id)).length
+  useEffect(() => onWaiting(name, waiting), [onWaiting, name, waiting])
 
   // Skipping is instant; the card shrinks to a strip in the same place, where it can be undone.
   const mark = async (item: Item, skip: boolean) => {
@@ -133,9 +142,9 @@ function Column({
       aria-label={name}
       data-column={name}
       style={{ order: place }}
-      className={`flex min-h-0 min-w-0 flex-col transition-opacity max-sm:snap-center ${dragging ? 'opacity-50' : ''}`}
+      className={`flex min-h-0 min-w-0 flex-col transition-opacity max-sm:snap-center max-sm:snap-always max-sm:pt-3 ${dragging ? 'opacity-50' : ''}`}
     >
-      <h2 className="flex items-center gap-2 px-1 pt-3.5 pb-1.5 text-[15px] font-semibold max-sm:pt-5 max-sm:pb-3">
+      <h2 className="flex items-center gap-2 px-1 pt-3.5 pb-1.5 text-[15px] font-semibold max-sm:hidden">
         {name}
         <span className="font-normal text-muted">{waiting || ''}</span>
         {handle && (
