@@ -47,9 +47,11 @@ export function Who({ name, handle, url, children }: { name: string; handle: str
   )
 }
 
+const isLong = (text: string) => text.length > 420 || text.split('\n').length > 10
+
 /** Long posts open folded, so a column can be scanned. */
 export function PostText({ text }: { text: string }) {
-  const long = text.length > 420 || text.split('\n').length > 10
+  const long = isLong(text)
   const [open, setOpen] = useState(!long)
   return (
     <>
@@ -187,12 +189,7 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
   const shown = allReplies ? thread : []
   return (
     <article className="relative rounded-xl border border-border bg-surface p-4">
-      <p className="mb-3 pr-8 text-[13px] leading-snug text-muted">
-        <span className="mr-1.5 font-semibold text-accent" title="How well it fits, out of 100">
-          {item.score}
-        </span>
-        {item.reason}
-      </p>
+      {item.reason && isLong(item.text) && <p className="mb-3 pr-8 text-[13px] leading-snug text-muted">{item.reason}</p>}
       <CloseButton aria-label={`Skip the post by @${item.author_username}`} onPress={onSkip} className="absolute top-3 right-3" />
 
       <div className="flex gap-3">
@@ -201,12 +198,17 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
           {writing && <span aria-hidden className="mt-1 w-0.5 flex-1 rounded-full bg-border" />}
         </div>
         <div className={`min-w-0 flex-1 ${writing ? 'pb-4' : ''}`}>
-          <Who name={item.author_name} handle={item.author_username} url={item.url}>
-            {' '}
-            {ago(item.post_created_at)}
-          </Who>
+          <div className={item.reason && isLong(item.text) ? '' : 'pr-8'}>
+            <Who name={item.author_name} handle={item.author_username} url={item.url}>
+              {' '}
+              {ago(item.post_created_at)}
+            </Who>
+          </div>
           <PostText text={item.text} />
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+            <span className="font-semibold text-accent" title="The lower of its two scores: what you asked for, and something concrete">
+              Score {item.score}
+            </span>
             <span>{compact(item.likes)} likes</span>
             <span>{compact(item.replies)} replies</span>
             {(item.heat ?? 0) >= 0.5 && (

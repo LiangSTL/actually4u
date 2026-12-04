@@ -172,7 +172,7 @@ def test_directions_can_be_switched_off():
 def test_run_picks_drafts_and_skips(env):
     settings, db, judge, drafter, meter, completions = env
     posts = [
-        post(id="101", author_username="alice", text="what are people building with AI agents?"),
+        post(id="101", author_username="alice", text="what are people building with AI agents? " + "more " * 90),
         post(id="102", author_username="bob", text="lunch was good"),
         post(id="103", author_username="me", text="my own post about agents"),
     ]

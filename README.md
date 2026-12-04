@@ -6,12 +6,12 @@ Say what you want to see in plain English. Actually 4u searches X, checks every 
 
 [![Watch the 38-second video](docs/video.jpg)](https://liangstl.github.io/actually4u/video.mp4)
 
-- **You decide what you see.** Make a column for anything, such as "designers looking for a job", and every post comes with one sentence on why
-  it is there.
+- **You decide what you see.** Make a column for anything, such as "designers looking for a job", and long posts come with one sentence on
+  what is in them.
 - **Want to reply? Press a button.** It writes a draft in your voice. You edit and send it yourself.
 - **It is yours.** It runs on your computer or server, with your own keys and the AI you choose.
 
-![Three columns of posts from X, each with a line on why it is there](docs/screenshot.png)
+![Three columns of posts from X, each with a score, and a draft reply where one was asked for](docs/screenshot.png)
 
 ## Set it up
 

@@ -328,15 +328,20 @@ def name_authors(db: DB, source: Source, posts: list[dict]) -> None:
 
 
 def show(db: DB, source: Source, writer, profile: dict, direction: dict, posts: list[dict], run_id: int) -> int:
-    """Put scored posts in front of the person, each with a line on why. How many there were."""
+    """Put scored posts in front of the person, long ones with a line on why. How many there were."""
     name_authors(db, source, posts)
     me = (profile.get("handle") or "").lower()
     posts = [p for p in posts if p["author_username"].lower() != me]
-    why = reasons(writer, profile, direction, posts)
+    why = reasons(writer, profile, direction, [p for p in posts if is_long(p["text"])])
     for p in posts:
         db.insert_item(p["id"], p["score"], why.get(p["id"], ""), "", None, "pending", run_id, direction=direction["name"],
                        heat=p["heat"], suggested_action=p["suggested_action"])
     return len(posts)
+
+
+def is_long(text: str) -> bool:
+    """Folded on the page (the same rule as isLong in Card.tsx), so a line on what is in it saves opening it."""
+    return len(text) > 420 or text.count("\n") >= 10
 
 
 REASONS_AT_ONCE = 20
