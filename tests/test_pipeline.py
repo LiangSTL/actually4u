@@ -1,7 +1,6 @@
 import json
 from dataclasses import replace
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -257,7 +256,7 @@ def test_jev_failure_leaves_post_unscored():
     assert jev.judge_posts("ABOUT", [post(id="1", author_username="a", text="x")]) == {}
 
 
-def test_send_opens_the_right_x_intent(env, monkeypatch):
+def test_send_keeps_what_was_sent(env, monkeypatch):
     settings, db, judge, drafter, meter, _ = env
     posts = [post(id=str(i), author_username="alice", text="agents?") for i in (301, 302)]
     pipeline.run(db, settings, FakeSource(posts), judge, drafter, meter)
@@ -266,16 +265,8 @@ def test_send_opens_the_right_x_intent(env, monkeypatch):
     monkeypatch.setattr(server, "db", db)
     client = TestClient(server.app)
 
-    def go(pid, **body):
-        r = client.post(f"/api/items/{pid}/send", json=body)
-        assert r.status_code == 200, r.text
-        u = urlparse(r.json()["intent_url"])
-        return u.netloc + u.path, parse_qs(u.query)
-
-    assert go("301", text="hello & welcome") == (
-        "x.com/intent/tweet", {"in_reply_to": ["301"], "text": ["hello & welcome"]})
-    assert go("302", text="my take", action="repost") == (
-        "x.com/intent/tweet", {"text": ["my take\nhttps://x.com/alice/status/302"]})
+    assert client.post("/api/items/301/send", json={"text": "hello & welcome"}).status_code == 200
+    assert client.post("/api/items/302/send", json={"text": "my take", "action": "repost"}).status_code == 200
     assert db.get_item("301")["status"] == "sent" and db.get_item("302")["action"] == "repost"
     assert client.post("/api/items/301/send", json={"text": " "}).status_code == 400
     assert client.post("/api/items/301/send", json={"text": "x", "action": "like"}).status_code == 422

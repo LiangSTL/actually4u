@@ -9,7 +9,6 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -136,14 +135,6 @@ class SendBody(BaseModel):
     action: Literal["reply", "repost"] = "reply"
 
 
-def intent_url(post_id: str, post_url: str, action: str, text: str) -> str:
-    """Where the person finishes on X; nothing is posted by this app."""
-    if action == "repost":
-        # X has no link for quoting, but shows a post that ends with another post's address as a quote of it.
-        return "https://x.com/intent/tweet?" + urlencode({"text": f"{text}\n{post_url}"})
-    return "https://x.com/intent/tweet?" + urlencode({"in_reply_to": post_id, "text": text})
-
-
 class SkipBody(BaseModel):
     reason: str = ""
 
@@ -163,14 +154,14 @@ def queue(status: str = "pending"):
 
 @app.post("/api/items/{post_id}/send")
 def send(post_id: str, body: SendBody):
-    item = db.get_item(post_id)
-    if item is None:
+    """Keeps what was sent. The page opens X, where the person posts it; nothing is posted by this app."""
+    if db.get_item(post_id) is None:
         raise HTTPException(404, "No such post in the queue")
     text = body.text.strip()
     if not text:
         raise HTTPException(400, "The reply is empty")
     db.decide(post_id, "sent", final_text=text, action=body.action)
-    return {"intent_url": intent_url(post_id, item["url"], body.action, text)}
+    return {"ok": True}
 
 
 @app.post("/api/items/{post_id}/skip")

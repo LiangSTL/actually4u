@@ -47,6 +47,12 @@ export function Who({ name, handle, url, children }: { name: string; handle: str
   )
 }
 
+/** Where the person finishes on X. X has no link for quoting, but shows a post that ends with another post's address as a quote of it. */
+function xUrl(item: Item, text: string, action: Action) {
+  const post = action === 'repost' ? { text: `${text}\n${item.url}` } : { in_reply_to: item.post_id, text }
+  return `https://x.com/intent/tweet?${Object.entries(post).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`
+}
+
 const isLong = (text: string) => text.length > 420 || text.split('\n').length > 10
 
 /** Long posts open folded, so a column can be scanned. */
@@ -151,12 +157,11 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
     // A quote carries the post's link, which counts too.
     const limit = action === 'repost' ? 256 : 280
     if (length > limit) return toast.danger(`That is ${length - limit} characters too long`)
-    // Browsers allow a new tab only inside the click itself.
-    const tab = window.open('about:blank', '_blank')
+    const saved = api.send(item.post_id, text, action)
+    // Opened inside the click with its final address: an iPhone then goes straight to the X app and leaves no empty page behind.
+    window.open(xUrl(item, text.trim(), action), '_blank')
     try {
-      const { intent_url } = await api.send(item.post_id, text, action)
-      if (tab) tab.location.href = intent_url
-      else window.location.href = intent_url
+      await saved
       toast.success(
         action === 'reply'
           ? 'Your reply is filled in on X. Press Reply there to post it.'
@@ -164,7 +169,6 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
       )
       onSent()
     } catch (e) {
-      tab?.close()
       toast.danger((e as Error).message)
     }
   }

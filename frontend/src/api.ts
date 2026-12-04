@@ -113,7 +113,7 @@ export const api = {
   status: () => call<Status>('GET', '/status'),
   run: (direction = '') => call<{ started: boolean; message?: string }>('POST', '/run', { direction }),
   send: (id: string, text: string, action: Action) =>
-    call<{ intent_url: string }>('POST', `/items/${id}/send`, { text, action }),
+    call('POST', `/items/${id}/send`, { text, action }),
   skip: (id: string, reason = '') => call('POST', `/items/${id}/skip`, { reason }),
   restore: (id: string) => call('POST', `/items/${id}/restore`),
   draft: (id: string, hint = '') => call<{ drafts: Draft[]; thread: Reply[] }>('POST', `/items/${id}/draft`, { hint }),
