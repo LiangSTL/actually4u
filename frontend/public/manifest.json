@@ -1,0 +1,7 @@
+{
+  "name": "Actually 4u",
+  "short_name": "Actually 4u",
+  "start_url": "./",
+  "display": "browser",
+  "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}
