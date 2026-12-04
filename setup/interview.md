@@ -28,6 +28,9 @@ Then ask whether I also want help replying. If I do:
 8. **How I write.** Ask me to paste 5 to 10 replies I really posted. Then describe my style back to me (length, tone, punctuation) and let me correct it.
    If I have none, ask me to answer three sample posts on the spot.
 
+9. **Which AI writes the replies.** The best model sounds most like me and costs about a cent a reply. The cheapest is almost free and needs a little
+   more editing. Recommend the best one: I only pay for replies I ask for, and can switch in Settings. `cheap_replies` is true for the cheapest.
+
 ## Writing the searches
 
 For each column write 3 to 6 X search queries. Use the words people write in such posts, not the name of the topic: someone selling a
@@ -46,6 +49,7 @@ Show me a short summary first and ask if anything is wrong. Then reply with one 
   "never_say": "One thing per line.",
   "voice": "How I write, in two or three sentences.",
   "sample_posts": ["a reply I really wrote", "another one"],
+  "cheap_replies": false,
   "directions": [
     {
       "name": "Short column name",

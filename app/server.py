@@ -21,7 +21,7 @@ from .config import ROOT, load_settings
 from .db import DB
 from .explain import explain
 from .judge import make_judge
-from .llm import Meter, make_drafter
+from .llm import Meter, make_drafter, reply_cost
 from .sources import make_source
 from .suggest import suggest_queries
 
@@ -190,8 +190,9 @@ def restore(post_id: str):
 @app.post("/api/items/{post_id}/draft")
 def draft(post_id: str, body: DraftBody):
     source = make_source(settings) if settings.replies_per_post else None
+    model = settings.score_model if pipeline.load_profile(db)["cheap_replies"] else settings.draft_model
     try:
-        return pipeline.write_replies(db, settings, source, make_drafter(settings, Meter()), post_id, body.hint)
+        return pipeline.write_replies(db, settings, source, make_drafter(settings, Meter(), model), post_id, body.hint)
     except KeyError:
         raise HTTPException(404, "No such post in the queue")
 
@@ -247,7 +248,8 @@ def status():
         "searches_per_round": settings.searches_per_round,
         "score_threshold": settings.score_threshold,
         "source": settings.x_source,
-        "draft_model": settings.draft_model,
+        # The model that writes replies, and the cheap one that could.
+        "reply_models": [{"name": m, "cost": reply_cost(m)} for m in (settings.draft_model, settings.score_model)],
     }
 
 

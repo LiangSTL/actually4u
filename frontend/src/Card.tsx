@@ -130,7 +130,7 @@ export function SkippedStrip({ item, onUndo }: { item: Item; onUndo: () => void 
 export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void; onSent: () => void }) {
   const [drafts, setDrafts] = useState(item.drafts)
   const [thread, setThread] = useState(item.thread)
-  const [writing, setWriting] = useState(false)
+  const writing = drafts.length > 0
   const [pick, setPick] = useState(0)
   const [text, setText] = useState(item.drafts[0]?.text ?? '')
   const [allReplies, setAllReplies] = useState(false)
@@ -176,7 +176,6 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
         setDrafts(fresh)
         setThread(thread)
         choose(0, fresh)
-        setWriting(true)
       } else toast.warning('The AI would not write a reply to this post.')
     } catch (e) {
       toast.danger((e as Error).message)
@@ -291,9 +290,9 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
           </div>
         </div>
       ) : (
-        <Button size="sm" variant="secondary" isDisabled={busy} className="mt-3 ml-11" onPress={() => (drafts.length ? setWriting(true) : write())}>
+        <Button size="sm" variant="secondary" isDisabled={busy} className="mt-3 ml-11" onPress={() => write()}>
           {busy && <Spinner size="sm" />}
-          {busy ? 'Writing…' : drafts.length ? 'Show reply' : 'Generate reply'}
+          {busy ? 'Writing…' : 'Generate reply'}
         </Button>
       )}
     </article>

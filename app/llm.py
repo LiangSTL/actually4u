@@ -29,6 +29,14 @@ CACHE_WRITE_FACTOR = 1.25  # Claude only
 CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 
 
+def reply_cost(model: str) -> float | None:
+    """About what one press of Generate reply costs, in dollars. None when the model's price is not known."""
+    if model not in PRICES:
+        return None
+    inp, out = PRICES[model]
+    return (1_900 * inp + 120 * out) / 1_000_000
+
+
 class Refused(Exception):
     pass
 
@@ -39,13 +47,17 @@ class Meter:
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    unpriced_tokens: int = 0  # used by models whose price is not known, so not in cost_usd
 
     def add(self, model: str, input_tokens: int, output_tokens: int,
             cached_read: int = 0, cached_write: int = 0) -> None:
-        inp, out = PRICES.get(model, (1.0, 5.0))  # unknown model: assume pricey rather than free
         self.calls += 1
         self.input_tokens += input_tokens + cached_read + cached_write
         self.output_tokens += output_tokens
+        if model not in PRICES:
+            self.unpriced_tokens += input_tokens + cached_read + cached_write + output_tokens
+            return
+        inp, out = PRICES[model]
         self.cost_usd += (
             input_tokens * inp
             + cached_read * inp * CACHE_READ_FACTOR

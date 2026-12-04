@@ -23,7 +23,7 @@ FRESH_FOR = timedelta(days=3)
 
 def empty_profile() -> dict:
     return {"handle": "", "language": "en", "about_me": "", "background": "", "never_say": "", "voice": "", "sample_posts": [], "following": [],
-            "mentions_keep": 10, "search_every": 0, "directions": []}
+            "mentions_keep": 10, "search_every": 0, "cheap_replies": False, "directions": []}
 
 
 def load_profile(db: DB) -> dict:
@@ -307,14 +307,14 @@ def run(db: DB, settings: Settings, source: Source, judge, writer, meter: Meter,
             log.info("run %s / %s: %s new, %s picked", run_id, d["name"], len(mine), n)
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
         columns = [{"name": name, "searches": ran[name], "full": name in full, **n} for name, n in by_direction.items()]
-        db.finish_run(run_id, status="done", error=read_error, llm_cost_usd=meter.cost_usd, **stats,
+        db.finish_run(run_id, status="done", error=read_error, llm_cost_usd=meter.cost_usd, llm_tokens=meter.unpriced_tokens, **stats,
                       columns=json.dumps(columns),
                       summary=summary(stats["posts_read"], stats["posts_new"], stats["picked"], read_error,
                                       full=len(full) == len(dirs)))
     except Exception as e:
         log.exception("run %s failed", run_id)
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
-        db.finish_run(run_id, status="failed", error=str(e), llm_cost_usd=meter.cost_usd, **stats,
+        db.finish_run(run_id, status="failed", error=str(e), llm_cost_usd=meter.cost_usd, llm_tokens=meter.unpriced_tokens, **stats,
                       summary=summary(0, 0, stats["picked"], explain(e)))
         raise
     return {**stats, "run_id": run_id, "llm_cost_usd": meter.cost_usd, "directions": by_direction}

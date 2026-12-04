@@ -47,6 +47,8 @@ export type Profile = {
   mentions_keep: number
   /** Minutes between searches it starts by itself; 0 means never. */
   search_every: number
+  /** Let the cheap model write replies. */
+  cheap_replies: boolean
   mentions_enabled?: boolean
   directions: Direction[]
   /** How the person arranged the board. */
@@ -58,12 +60,16 @@ export type Status = {
   column_minutes: number
   searches_per_round: number
   score_threshold: number
+  /** The best model for replies, then the cheap one. `cost` is dollars a reply, if known. */
+  reply_models: { name: string; cost: number | null }[]
   latest_run: null | {
     id: number
     status: string
     finished_at: string | null
     x_cost_usd: number
     llm_cost_usd: number
+    /** Used by models whose price is not known. */
+    llm_tokens: number | null
     error: string | null
     summary: string | null
     /** What each column got. Empty for searches made before this was kept. */

@@ -34,7 +34,8 @@ Want to look around first, choose other models, or install it by hand? See [more
 
 ## What it costs
 
-About $15 to $60 a month, from a few searches a week to one every day. [How that adds up](setup/manual.md#what-it-costs).
+There is no subscription. Depending on your usage, it starts at about $6 a month for a search a week, and you set the limit.
+[How that adds up](setup/manual.md#what-it-costs).
 
 **It can cost much less.** Follow me on X, [@liang_song_](https://x.com/liang_song_), and DM me. I will tell you how little you need to spend.
 

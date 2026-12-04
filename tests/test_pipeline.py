@@ -852,3 +852,25 @@ def test_find_more_searches_one_column_even_if_it_is_full(env):
     assert asked and all("agents" in q and since is None for q, since in asked)
     assert {i["direction"] for i in db.list_items("pending")} == {"A"}
     assert pipeline.column_minutes(replace(settings, search_gap_seconds="4-20")) == 2
+
+
+def test_a_model_without_a_known_price_counts_tokens():
+    meter = Meter()
+    meter.add("gpt-5-mini", 1000, 0)
+    cost = meter.cost_usd
+    meter.add("some/new-model", 900, 100)
+    assert cost > 0 and (meter.cost_usd, meter.unpriced_tokens) == (cost, 1000)
+
+
+def test_the_cheap_model_writes_replies_when_asked(env, monkeypatch):
+    from app import server
+    settings, db, judge, drafter, meter, _ = env
+    pipeline.run(db, settings, FakeSource([post(id="1", author_username="ann", text="agents")]), judge, drafter, meter)
+    asked = []
+    monkeypatch.setattr(server, "db", db)
+    monkeypatch.setattr(server, "settings", replace(settings, replies_per_post=0, draft_model="best", score_model="cheap"))
+    monkeypatch.setattr(server, "make_drafter", lambda s, m, model: asked.append(model) or drafter)
+    server.draft("1", server.DraftBody())
+    db.save_profile(db.get_profile() | {"cheap_replies": True})
+    server.draft("1", server.DraftBody())
+    assert asked == ["best", "cheap"]

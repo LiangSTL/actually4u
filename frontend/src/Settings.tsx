@@ -2,7 +2,7 @@ import { Button, Checkbox, Description, Disclosure, Input, Label, ListBox, Numbe
 import { Plus, Sparkles } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
-import { api, type Direction, type Profile } from './api'
+import { api, type Direction, type Profile, type Status } from './api'
 import Import from './Import'
 
 const lines = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean)
@@ -80,6 +80,35 @@ function SearchEvery({ value, onChange }: { value: number; onChange: (v: number)
         <ListBox>
           {TIMES.map(([id, name]) => (
             <ListBox.Item key={id} id={id} textValue={name}>
+              {name}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
+  )
+}
+
+const price = (cost: number | null) =>
+  cost === null ? '' : cost < 0.001 ? ', almost free' : cost < 0.0095 ? ', less than a cent a reply' : `, about ${Math.round(cost * 100)}¢ a reply`
+
+function ReplyModel({ models, cheap, onChange }: { models: Status['reply_models']; cheap: boolean; onChange: (v: boolean) => void }) {
+  const names = [`Best${price(models[0].cost)}`, `Cheapest${price(models[1].cost)}`]
+  return (
+    <Select value={cheap ? 1 : 0} onChange={(v) => v !== null && onChange(Number(v) === 1)} variant="secondary" fullWidth>
+      <Label>AI that writes your replies</Label>
+      <Select.Trigger>
+        <Select.Value />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Description>
+        {models[cheap ? 1 : 0].name}. {cheap ? 'A little less like you.' : 'Sounds the most like you.'} You only pay when you press Generate reply.
+      </Description>
+      <Select.Popover>
+        <ListBox>
+          {names.map((name, i) => (
+            <ListBox.Item key={i} id={i} textValue={name}>
               {name}
               <ListBox.ItemIndicator />
             </ListBox.Item>
@@ -198,7 +227,7 @@ function Column({ d, onChange, onRemove }: { d: Direction; onChange: (d: Directi
   )
 }
 
-export default function Settings({ saved, onSaved }: { saved: Profile; onSaved: (p: Profile) => void }) {
+export default function Settings({ saved, onSaved, models }: { saved: Profile; onSaved: (p: Profile) => void; models: Status['reply_models'] }) {
   const [p, setP] = useState(saved)
   // Keys keep a column's open state while its name is being typed.
   const [keys, setKeys] = useState(() => saved.directions.map(() => crypto.randomUUID()))
@@ -280,6 +309,9 @@ export default function Settings({ saved, onSaved }: { saved: Profile; onSaved: 
       </Panel>
 
       <Panel title="How you write">
+        {models.length > 1 && models[0].name !== models[1].name && (
+          <ReplyModel models={models} cheap={p.cheap_replies} onChange={(cheap_replies) => set({ cheap_replies })} />
+        )}
         <Field label="In your own words" rows={4} value={p.voice} onChange={(voice) => set({ voice })} />
         <ListField
           label="Replies you really wrote"

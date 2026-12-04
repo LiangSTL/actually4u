@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS runs (
     picked INTEGER DEFAULT 0,
     x_cost_usd REAL DEFAULT 0,
     llm_cost_usd REAL DEFAULT 0,
+    llm_tokens INTEGER DEFAULT 0, -- of models whose price is not known
     error TEXT,
     summary TEXT,               -- what happened, in words for the person
     columns TEXT                -- JSON: what each column got, [{name, searches, new, picked}]
@@ -103,7 +104,7 @@ class DB:
                 if col not in cols:
                     c.execute(f"ALTER TABLE items ADD COLUMN {col} {kind}")
             cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
-            for col, kind in (("searches", "INTEGER DEFAULT 0"), ("summary", "TEXT"), ("columns", "TEXT")):
+            for col, kind in (("searches", "INTEGER DEFAULT 0"), ("llm_tokens", "INTEGER DEFAULT 0"), ("summary", "TEXT"), ("columns", "TEXT")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE runs ADD COLUMN {col} {kind}")
 

@@ -1,7 +1,7 @@
 import { Button, Input, Label, Popover, Spinner, Tabs, TextField, Toast, toast } from '@heroui/react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { ago, api, minutes, SignedOut, type Counts, type Item, type Profile, type Status } from './api'
+import { ago, api, compact, minutes, SignedOut, type Counts, type Item, type Profile, type Status } from './api'
 import Board from './Board'
 import History from './History'
 import Settings from './Settings'
@@ -132,7 +132,7 @@ function Desk() {
       </div>
     )
   } else if (view === 'settings') {
-    body = <Settings saved={profile} onSaved={setProfile} />
+    body = <Settings saved={profile} onSaved={setProfile} models={status?.reply_models ?? []} />
   } else if (view === 'done') {
     body = <History items={items!} onRestored={() => load('done')} />
   } else if (!items!.length) {
@@ -189,7 +189,7 @@ function RunNote({ status }: { status: Status | null }) {
   else if (r?.summary) {
     const cost = r.x_cost_usd + r.llm_cost_usd
     const when = ago(r.finished_at)
-    text = `${when === '0m' ? 'Just now' : `${when} ago`}: ${r.summary}${cost >= 0.005 ? ` Cost $${cost.toFixed(2)}.` : ''}`
+    text = `${when === '0m' ? 'Just now' : `${when} ago`}: ${r.summary}${cost >= 0.005 ? ` Cost about $${cost.toFixed(2)}.` : ''}${r.llm_tokens ? ` Used ${compact(r.llm_tokens)} AI tokens.` : ''}`
   }
   if (!text) return <div className="flex-1 max-lg:hidden" />
   return (

@@ -38,6 +38,7 @@ class Answers(BaseModel):
     voice: str = ""
     sample_posts: list[str] = []
     following: list[str] = []
+    cheap_replies: bool = False
     directions: list[Direction] = []
 
 

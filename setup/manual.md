@@ -31,7 +31,7 @@ Or fill in Settings yourself. To put it online, [compare the options](hosting.md
 
 `AI_API_KEY` takes a key from any of these, and the models follow from it:
 
-| Key from | Drafts replies | Scores posts |
+| Key from | Best replies | Cheapest replies, and scores posts |
 |---|---|---|
 | OpenAI | `gpt-5.5` | `gpt-6-luna` |
 | Anthropic | `claude-opus-5-5` | `claude-haiku-5-5` |
@@ -54,7 +54,9 @@ You pay X and the AI company directly; there is no subscription. With the offici
 | Look up who wrote the 40 you see | $0.40 |
 | Score the posts | A few cents |
 
-A reply is only written when you press Generate reply. With `gpt-5.5` that is a cent or two.
+Depending on your usage, that is about $6 a month for a search a week, $20 for three a week, or $45 for one every day.
+
+A reply is only written when you press Generate reply. That is about a cent with the best model and almost nothing with the cheapest. Choose in Settings.
 
 Set a spending limit in the [X console](https://console.x.com) before your first search. To spend less, lower `MAX_POSTS_PER_RUN`, or the number of posts
 each column keeps ready: a column that has enough is not searched.
