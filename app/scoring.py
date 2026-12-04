@@ -1,21 +1,14 @@
-"""Turn Jev's answers and a post's momentum into the one number the queue is sorted by.
+"""Turn the answers about a post into its score.
 
-score = 100 x worth  +  up to HEAT_POINTS x heat x on_topic
-
-`worth` is Jev's answer to "would they be glad they saw this", asked against the direction's own
-description, so it already weighs what that direction wants and skips. There is deliberately no
-separate spam or self-promotion penalty: good news and launches read as "promotional" too, and for many
-people those are the posts they want, while real junk already scores low on `worth`.
-
-Relevance stays the gate: heat only adds points in proportion to how on-topic the post is, so a viral
-post about something the person does not care about gains little, while a recent post that is taking
-off in their area moves up the queue (a good reply there is seen by many more people).
+A post has to pass two checks: it is what the column asks for (on_topic), and it says something concrete
+(substance). Its score is the weaker of the two, so a post that is all slogan, or off topic, cannot make up
+for it elsewhere. How fast a post is taking off only moves it up its column; it never gets a post in.
 """
 
 import math
 from datetime import datetime, timezone
 
-HEAT_POINTS = 25
+HEAT_POINTS = 25  # how far up its column a post that is taking off can move
 
 
 def answer(answers: dict, key: str) -> float | None:
@@ -40,13 +33,9 @@ def heat(post: dict, now: datetime | None = None) -> float:
     return min(1.0, math.log10(1 + weighted / hours) / 3)
 
 
-def final_score(answers: dict, post_heat: float) -> int | None:
-    worth = answer(answers, "worth_seeing")
-    if worth is None:
-        return None
-    on_topic = answer(answers, "on_topic")
-    on_topic = worth if on_topic is None else on_topic
-    return min(100, round(100 * worth + HEAT_POINTS * post_heat * on_topic))
+def final_score(answers: dict) -> int | None:
+    checks = [answer(answers, "on_topic"), answer(answers, "substance")]
+    return None if None in checks else round(100 * min(checks))
 
 
 REPOST_AT = 0.5

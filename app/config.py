@@ -32,8 +32,6 @@ class Settings:
     max_posts_per_run: int
     score_threshold: int
     replies_per_post: int
-    daily_run_at: str
-    run_every_minutes: int
     searches_per_round: int
     quiet_hours: str
     search_gap_seconds: str
@@ -69,8 +67,6 @@ def load_settings() -> Settings:
         max_posts_per_run=int(env("MAX_POSTS_PER_RUN", "200")),
         score_threshold=int(env("SCORE_THRESHOLD", "60")),
         replies_per_post=int(env("REPLIES_PER_POST", "0")),
-        daily_run_at=env("DAILY_RUN_AT", ""),
-        run_every_minutes=int(env("RUN_EVERY_MINUTES", "0") or 0),
         searches_per_round=int(env("SEARCHES_PER_ROUND", "30")),
         quiet_hours=env("QUIET_HOURS", "01-07"),
         search_gap_seconds=env("SEARCH_GAP_SECONDS", "0"),

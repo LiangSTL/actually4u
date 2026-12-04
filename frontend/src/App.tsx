@@ -32,7 +32,6 @@ export default function App() {
 function Desk() {
   const [view, setView] = useState<View>('pending')
   const [items, setItems] = useState<Item[] | null>(null)
-  const [spare, setSpare] = useState<Record<string, number>>({})
   const [counts, setCounts] = useState<Counts>({})
   const [profile, setProfile] = useState<Profile | null>(null)
   const [status, setStatus] = useState<Status | null>(null)
@@ -51,7 +50,6 @@ function Desk() {
       if (current.current !== v) return
       setItems([...r.items, ...(also?.items ?? [])])
       setCounts(r.counts)
-      setSpare(r.spare)
     } catch (e) {
       fail(e)
     }
@@ -137,7 +135,7 @@ function Desk() {
     body = <Settings saved={profile} onSaved={setProfile} />
   } else if (view === 'done') {
     body = <History items={items!} onRestored={() => load('done')} />
-  } else if (!items!.length && !(view === 'pending' && Object.keys(spare).length)) {
+  } else if (!items!.length) {
     const empty = !profile.directions.length
     body = empty ? (
       <Empty title="Tell it who you are" text="Open this project with your AI and say “Set this up for me”. Or fill in the settings yourself.">
@@ -151,9 +149,9 @@ function Desk() {
       <Empty title="Nothing older" text="Posts you have not looked at move here after three days." />
     )
   } else if (view === 'pending') {
-    body = <Board key={view} items={items!} columns={profile.directions.filter((d) => d.enabled !== false).map((d) => d.name)} spare={spare} onCount={onCount} onMore={() => load('pending')} search={{ status, run }} arranged={profile.column_order ?? []} onArrange={arrange} />
+    body = <Board key={view} items={items!} columns={profile.directions.filter((d) => d.enabled !== false)} onCount={onCount} search={{ status, run }} arranged={profile.column_order ?? []} onArrange={arrange} />
   } else if (view === 'older') {
-    body = <Board key={view} items={items!} columns={[]} spare={{}} onCount={onCount} onMore={() => load('older')} />
+    body = <Board key={view} items={items!} columns={[]} onCount={onCount} />
   }
 
   return (
@@ -186,7 +184,7 @@ function RunNote({ status }: { status: Status | null }) {
   const r = status?.latest_run
   let text = ''
   if (status?.running) text = status.looking_for
-      ? `Looking for more in ${status.looking_for}. This takes about ${minutes(status.column_minutes)}.`
+      ? `Searching for ${status.looking_for}. This takes about ${minutes(status.column_minutes)}.`
       : 'Searching X and scoring what it finds. This can take 10 minutes.'
   else if (r?.summary) {
     const cost = r.x_cost_usd + r.llm_cost_usd
@@ -216,22 +214,22 @@ function RunDetails({ status, columns }: { status: Status; columns: NonNullable<
             <thead className="text-muted">
               <tr>
                 <th className="py-1 text-left font-normal">Column</th>
-                <th className="py-1 pl-3 text-right font-normal">New posts</th>
-                <th className="py-1 pl-3 text-right font-normal">For you</th>
+                <th className="py-1 pl-3 text-right font-normal">Read</th>
+                <th className="py-1 pl-3 text-right font-normal">Worth it</th>
               </tr>
             </thead>
             <tbody>
               {columns.map((c) => (
                 <tr key={c.name} className="border-t border-separator">
                   <td className="py-1.5">{c.name}</td>
-                  {c.searches || c.new || c.picked ? (
+                  {c.new || (c.searches && !c.full) ? (
                     <>
                       <td className="py-1.5 pl-3 text-right">{c.new}</td>
                       <td className="py-1.5 pl-3 text-right font-medium">{c.picked}</td>
                     </>
                   ) : (
                     <td colSpan={2} className="py-1.5 pl-3 text-right text-muted">
-                      Not searched this time
+                      {c.full ? 'Has enough, not searched' : 'Not searched this time'}
                     </td>
                   )}
                 </tr>
@@ -239,8 +237,9 @@ function RunDetails({ status, columns }: { status: Status; columns: NonNullable<
             </tbody>
           </table>
           <p className="mt-3 text-[13px] leading-relaxed text-muted">
-            Find posts asks X up to {status.searches_per_round} times, for up to 20 posts each time. Columns share those evenly. Posts that
-            score {status.score_threshold} or more are shown, up to the daily number you set for each column.
+            AI checks every new post twice. Is it what you asked for in that column? Does it say something concrete, such as news, a
+            number, experience, an event or a person to contact? You see every post that gets {status.score_threshold} out of 100 or more on
+            both.
           </p>
         </Popover.Dialog>
       </Popover.Content>

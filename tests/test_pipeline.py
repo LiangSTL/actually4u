@@ -34,11 +34,8 @@ class FakeSource:
         return []
 
 
-def answers(worth, low=0.0, on_topic=None):
-    a = {"worth_seeing": {"noul": worth}, "low_value": {"noul": low}}
-    if on_topic is not None:
-        a["on_topic"] = {"noul": on_topic}
-    return a
+def answers(on_topic, substance=0.95):
+    return {"on_topic": {"noul": on_topic}, "substance": {"noul": substance}}
 
 
 class FakeJudge:
@@ -61,10 +58,14 @@ class FakeCompletions:
 
     def create(self, **kw):
         self.requests.append(kw)
-        out = {"reason": "On topic", "drafts": [
-            {"text": "draft one", "mode": "experience", "context_used": "views: data"},
-            {"text": "draft two", "mode": "question", "context_used": ""},
-        ]}
+        if kw["response_format"]["json_schema"]["name"] == "reasons":
+            posts = kw["messages"][1]["content"].count("POST ")
+            out = {"posts": [{"number": n + 1, "why": "On topic"} for n in range(posts)]}
+        else:
+            out = {"drafts": [
+                {"text": "draft one", "mode": "experience", "context_used": "views: data"},
+                {"text": "draft two", "mode": "question", "context_used": ""},
+            ]}
         return SimpleNamespace(
             usage=SimpleNamespace(prompt_tokens=3000, completion_tokens=800,
                                   prompt_tokens_details=SimpleNamespace(cached_tokens=2000)),
@@ -75,7 +76,7 @@ class FakeCompletions:
 
 @pytest.fixture
 def env(tmp_path):
-    settings = replace(load_settings(), db_path=tmp_path / "t.db", daily_run_at="", replies_per_post=10, score_threshold=70,
+    settings = replace(load_settings(), db_path=tmp_path / "t.db", replies_per_post=10, score_threshold=70,
                        search_gap_seconds="0")
     db = DB(settings.db_path)
     db.save_profile({
@@ -162,9 +163,9 @@ def test_columns_share_a_round_evenly():
 
 
 def test_directions_can_be_switched_off():
-    profile = {"handle": "me", "directions": [{"name": "on", "per_day": 3}, {"name": "off", "enabled": False},
+    profile = {"handle": "me", "directions": [{"name": "on", "keep": 3}, {"name": "off", "enabled": False},
                                               {"name": "  "}]}
-    assert [(d["name"], d["per_day"]) for d in pipeline.directions(profile)] == [("on", 3), (pipeline.MENTIONS, 10)]
+    assert [(d["name"], d["keep"]) for d in pipeline.directions(profile)] == [("on", 3), (pipeline.MENTIONS, 10)]
     assert [d["name"] for d in pipeline.directions({**profile, "mentions_enabled": False})] == ["on"]
 
 
@@ -183,21 +184,26 @@ def test_run_picks_drafts_and_skips(env):
     assert [i["post_id"] for i in pending] == ["101"]
     assert pending[0]["reason"] == "On topic"
     assert pending[0]["suggested_action"] == "repost"
-    assert [d["text"] for d in pending[0]["drafts"]] == ["draft one", "draft two"]
+    # Nothing is drafted until the person asks.
+    assert pending[0]["drafts"] == [] and pending[0]["thread"] == []
+    assert [r["response_format"]["json_schema"]["name"] for r in completions.requests] == ["reasons"]
     assert [i["post_id"] for i in db.list_items("skipped_by_ai")] == ["102"]
     # My own post is never judged; the judge sees my profile and my context.
     about, judged = judge.calls[0]
     assert judged == ["101", "102"]
     assert "founder" in about and "We make scheduling software." in about
-    # Picked posts carry the replies others left, and the drafter sees them and my context.
-    assert pending[0]["thread"][0]["author_username"] == "carol"
+    # 1000 uncached in, 2000 cached in, 800 out at gpt-5-mini prices.
+    assert stats["llm_cost_usd"] == pytest.approx((1000 * 0.25 + 2000 * 0.025 + 800 * 2.0) / 1e6)
+
+    # Asked for a reply, the drafter sees the replies others left and my context, and both are kept.
+    got = pipeline.write_replies(db, settings, source, drafter, "101")
+    assert [d["text"] for d in got["drafts"]] == ["draft one", "draft two"]
+    assert db.get_item("101")["drafts"] == got["drafts"] and db.get_item("101")["thread"][0]["author_username"] == "carol"
     req = completions.requests[-1]
     assert "we tried this and it broke on dates" in req["messages"][1]["content"]
     assert "<my_context>" in req["messages"][0]["content"]
     assert "This will be posted as: repost" in req["messages"][1]["content"]
     assert req["response_format"]["json_schema"]["strict"] is True
-    # 1000 uncached in, 2000 cached in, 800 out at gpt-5-mini prices.
-    assert stats["llm_cost_usd"] == pytest.approx((1000 * 0.25 + 2000 * 0.025 + 800 * 2.0) / 1e6)
 
     # Second run: cursors are remembered and seen posts are not judged again.
     first, judged_before = len(source.calls), len(judge.calls)
@@ -210,15 +216,18 @@ def test_run_picks_drafts_and_skips(env):
     assert len(judge.calls) == judged_before
 
 
-def test_feedback_reaches_the_next_drafts(env):
+def test_what_was_sent_shapes_the_next_drafts(env):
     settings, db, judge, drafter, meter, completions = env
-    pipeline.run(db, settings, FakeSource([post(id="201", author_username="alice", text="AI agents in travel?")]),
-                 judge, drafter, meter)
+    posts = [post(id=i, author_username="alice", text="AI agents in travel?") for i in ("201", "202", "203")]
+    pipeline.run(db, settings, FakeSource(posts), judge, drafter, meter)
+    pipeline.write_replies(db, settings, None, drafter, "201")
+    assert "Already posted today" not in completions.requests[-1]["messages"][1]["content"]
     db.decide("201", "sent", final_text="my edited reply")
-    pipeline.run(db, settings, FakeSource([post(id="202", author_username="bob", text="agents for hotels")]),
-                 judge, drafter, meter)
-    system = completions.requests[-1]["messages"][0]["content"]
-    assert "they changed it to: my edited reply" in system
+    db.decide("203", "skipped")  # neither drafted nor given a reason, so it teaches nothing
+    pipeline.write_replies(db, settings, None, drafter, "202")
+    system, user = (m["content"] for m in completions.requests[-1]["messages"])
+    assert "they sent: my edited reply" in system and "skipped a post" not in system
+    assert "Already posted today:\n- my edited reply" in user
 
 
 def test_jev_scores_and_meters():
@@ -229,7 +238,7 @@ def test_jev_scores_and_meters():
         seen.append(body)
         worth = 0.9 if "agents" in body["state"] else 0.3
         return httpx.Response(200, json={
-            "answers": {"worth_seeing": {"noul": worth}, "low_value": {"noul": 0.1}},
+            "answers": {"on_topic": {"noul": worth}, "substance": {"noul": 0.9}},
             "usage": {"input_tokens": 1000, "output_tokens": 30},
         })
 
@@ -237,8 +246,8 @@ def test_jev_scores_and_meters():
     jev = JevTriage("key", meter=meter, transport=httpx.MockTransport(handler))
     got = jev.judge_posts("ABOUT", [post(id="1", author_username="a", text="AI agents"),
                                     post(id="2", author_username="b", text="lunch")])
-    assert {k: v["worth_seeing"]["noul"] for k, v in got.items()} == {"1": 0.9, "2": 0.3}
-    assert set(seen[0]["questions"]) == {"worth_seeing", "on_topic", "repost_better"}
+    assert {k: v["on_topic"]["noul"] for k, v in got.items()} == {"1": 0.9, "2": 0.3}
+    assert set(seen[0]["questions"]) == {"on_topic", "substance", "repost_better"}
     assert seen[0]["state"].startswith("ABOUT ME\nABOUT")
     assert meter.cost_usd == pytest.approx(2000 * 0.042 / 1e6)
 
@@ -303,7 +312,7 @@ def test_setup_answers_fill_the_profile(env, monkeypatch):
 
     # The example in the interview is what an AI copies, so it has to be accepted.
     example = (ROOT / "setup" / "interview.md").read_text().split("```json")[1].split("```")[0]
-    assert setup.read_answers(example, {})["directions"][0]["per_day"] == 10
+    assert setup.read_answers(example, {})["directions"][0]["keep"] == 10
 
     reply = 'Here you go!\n```json\n{"handle": "@sam", "directions": [{"name": "A", "want": "a"}]}\n```\nEnjoy'
     got = client.post("/api/setup/answers", json={"text": reply}).json()
@@ -316,14 +325,14 @@ def test_setup_answers_fill_the_profile(env, monkeypatch):
         assert r.status_code == 400 and r.json()["detail"]
 
 
-def test_each_direction_has_its_own_filter_and_daily_cap(env):
+def test_each_column_has_its_own_filter_and_shows_all_that_pass(env):
     settings, db, judge, drafter, meter, completions = env
     db.save_profile({
         "handle": "me", "about_me": "founder", "voice": "short", "mentions_enabled": False,
         "directions": [
-            {"name": "agents", "want": "AI agents talk", "accounts": ["alice"], "per_day": 1},
+            {"name": "agents", "want": "AI agents talk", "accounts": ["alice"], "keep": 2},
             {"name": "friends", "want": "friends' news", "reply_style": "warm congrats", "accounts": ["bob"],
-             "per_day": 5},
+             "keep": 5},
         ],
     })
 
@@ -342,14 +351,14 @@ def test_each_direction_has_its_own_filter_and_daily_cap(env):
             return []
 
     stats = pipeline.run(db, settings, TwoFeeds(), judge, drafter, meter)
-    assert stats["directions"] == {"agents": {"new": 3, "picked": 1}, "friends": {"new": 1, "picked": 1}}
+    assert stats["directions"] == {"agents": {"new": 3, "picked": 3}, "friends": {"new": 1, "picked": 1}}
     pending = {i["post_id"]: i["direction"] for i in db.list_items("pending")}
-    # All three agents posts tie at 90; the cap keeps exactly one of them.
-    assert sorted(pending.values()) == ["agents", "friends"] and pending["21"] == "friends"
+    assert list(pending.values()).count("agents") == 3 and pending["21"] == "friends"
     # Each direction is judged against its own "want"; the drafter is told the direction and its style.
     assert "AI agents talk" in judge.calls[0][0] and "friends' news" in judge.calls[1][0]
+    pipeline.write_replies(db, settings, None, drafter, "21")
     last_user = completions.requests[-1]["messages"][1]["content"]
-    assert "This post reached them through: friends" in last_user and "warm congrats" in last_user
+    assert "warm congrats" in last_user
 
 
 def test_old_database_gets_direction_column(tmp_path):
@@ -367,7 +376,7 @@ def test_old_database_gets_direction_column(tmp_path):
 
 
 
-def test_heat_adds_to_relevance_not_instead_of_it():
+def test_a_post_has_to_pass_both_checks():
     from datetime import datetime, timedelta, timezone
     from app import scoring
     now = datetime(2026, 11, 1, 12, tzinfo=timezone.utc)
@@ -377,15 +386,10 @@ def test_heat_adds_to_relevance_not_instead_of_it():
     assert scoring.heat(old_quiet, now) < 0.05
     assert scoring.heat({"created_at": "not a date"}, now) == 0.0
 
-    # A quiet post squarely in my area still clears the bar on relevance alone.
-    assert scoring.final_score(answers(0.8, on_topic=0.9), 0.0) == 80
-    # A hot post in my area moves up, by at most HEAT_POINTS.
-    assert scoring.final_score(answers(0.6, on_topic=0.9), 1.0) == 60 + round(25 * 0.9)
-    # A viral post I do not care about gains almost nothing.
-    assert scoring.final_score(answers(0.1, on_topic=0.05), 1.0) == 11
-    # An announcement Jev calls "promotional" is not penalised for it; worth alone decides.
-    assert scoring.final_score(answers(0.7, low=0.95, on_topic=0.8), 0.0) == 70
-    assert scoring.final_score({}, 1.0) is None
+    assert scoring.final_score(answers(0.8, substance=0.9)) == 80
+    assert scoring.final_score(answers(0.9, substance=0.3)) == 30  # on topic, but says nothing
+    assert scoring.final_score(answers(0.1, substance=0.9)) == 10  # says something, about something else
+    assert scoring.final_score({}) is None
 
 
 def test_following_is_cached_for_a_week_and_survives_a_failed_refresh(env):
@@ -425,46 +429,50 @@ def test_direction_can_include_everyone_i_follow(env):
 
 
 
-def test_later_drafts_see_what_was_already_said(env):
-    settings, db, judge, drafter, meter, completions = env
-    posts = [post(id="401", author_username="alice", text="agents one"),
-             post(id="402", author_username="bob", text="agents two")]
-    pipeline.run(db, settings, FakeSource(posts), judge, drafter, meter)
-    first, second = (r["messages"][1]["content"] for r in completions.requests[-2:])
-    assert "Already drafted today" not in first
-    assert "Already drafted today:\n- draft one" in second
-
-
-def test_same_person_is_picked_at_most_twice_a_day(env):
+def test_a_column_with_enough_posts_is_not_searched(env):
     settings, db, judge, drafter, meter, _ = env
-    db.save_profile({"handle": "me", "directions": [
-        {"name": "a", "accounts": ["alice"], "per_day": 10},
-        {"name": "b", "keywords": ["agents"], "per_day": 10},
-    ]})
-    first = [post(id=str(500 + i), author_username="Alice", text=f"AI agents take {i}") for i in range(3)]
-    pipeline.run(db, settings, FakeSource(first), judge, drafter, meter)
-    assert len(db.list_items("pending")) == pipeline.PER_AUTHOR_PER_DAY
-    capped = db.list_items("skipped_by_ai")
-    assert len(capped) == 1 and "by this person today" in capped[0]["reason"]
+    db.save_profile({"handle": "", "directions": [{"name": "a", "keywords": ["first"], "keep": 2},
+                                                  {"name": "b", "keywords": ["second"], "keep": 3}]})
+    source = FakeSource([post(id=str(i), author_username="ann", text="agents") for i in (701, 702)])
+    pipeline.run(db, settings, source, judge, drafter, meter)
+    assert len(db.list_items("pending")) == 2  # ties stay with the column that found them
 
-    # A later run the same day finds more from alice: still capped, others go through.
-    more = [post(id="510", author_username="alice", text="agents again"),
-            post(id="511", author_username="dan", text="agents question")]
-    pipeline.run(db, settings, FakeSource(more), judge, drafter, meter)
-    assert sorted(i["post_id"] for i in db.list_items("pending")) == ["500", "501", "511"]
+    source.calls.clear()
+    pipeline.run(db, settings, source, judge, drafter, meter)
+    assert source.calls and all("second" in q for q, *_ in source.calls)
+    assert {c["name"]: c["full"] for c in db.latest_run()["columns"]} == {"a": True, "b": False}
+
+    db.save_profile(db.get_profile() | {"directions": [{"name": "a", "keywords": ["first"], "keep": 2}]})
+    source.calls.clear()
+    pipeline.run(db, settings, source, judge, drafter, meter)
+    assert not source.calls and "enough posts waiting" in db.latest_run()["summary"]
+
+    db.decide("701", "skipped")  # room again
+    pipeline.run(db, settings, source, judge, drafter, meter)
+    assert source.calls
 
 
-def test_daily_cap_and_what_was_said_carry_across_rounds(env):
-    settings, db, judge, drafter, meter, completions = env
-    db.save_profile({"handle": "me", "directions": [{"name": "a", "keywords": ["agents"], "per_day": 2}]})
-    pipeline.run(db, settings, FakeSource([post(id="701", author_username="ann", text="agents one")]),
-                 judge, drafter, meter)
-    # A later round the same day: the drafter sees both drafts already written, and the cap of 2 leaves room for one.
-    pipeline.run(db, settings, FakeSource([post(id="702", author_username="ben", text="agents two"),
-                                           post(id="703", author_username="cat", text="agents three")]),
-                 judge, drafter, meter)
-    assert sorted(i["post_id"] for i in db.list_items("pending")) == ["701", "702"]
-    assert "Already drafted today:\n- draft one\n- draft two" in completions.requests[-1]["messages"][1]["content"]
+def test_profiles_with_daily_limits_still_load(env):
+    _, db, *_ = env
+    db.save_profile({"mentions_per_day": 0, "directions": [{"name": "a", "per_day": 15}]})
+    p = pipeline.load_profile(db)
+    assert (p["mentions_keep"], p["directions"]) == (0, [{"name": "a", "keep": 15}])
+
+
+def test_searches_on_its_own_as_often_as_asked(env, monkeypatch):
+    from app import server
+    settings, db, *_ = env
+    monkeypatch.setattr(server, "db", db)
+    monkeypatch.setattr(server, "settings", replace(settings, quiet_hours=""))
+    monkeypatch.setattr(server, "not_ready", lambda: "")
+    assert not server.due()  # only when the button is pressed, unless the person says otherwise
+    db.save_profile(db.get_profile() | {"search_every": 60})
+    assert server.due()
+    db.finish_run(db.start_run(), status="done")
+    assert not server.due()
+    with db.conn() as c:
+        c.execute("UPDATE runs SET started_at = '2026-01-01T00:00:00+00:00'")
+    assert server.due()
 
 
 def test_quiet_hours():
@@ -475,13 +483,12 @@ def test_quiet_hours():
 
 
 def test_past_replies_are_shown_with_the_post_they_answered():
-    from app.prompts import profile_block
-    only_replies = profile_block({"sample_posts": ["nice", "this is longer"]})
-    assert "<things_i_have_written>" in only_replies and "under 14 characters" in only_replies
-    pairs = profile_block({"sample_posts": ["nice"], "sample_pairs": [
+    from app.prompts import voice_block
+    only_replies = voice_block({"sample_posts": ["nice", "this is longer"]})
+    assert "- nice\n- this is longer\n" in only_replies and "under 14 characters" in only_replies
+    pairs = voice_block({"sample_posts": ["nice"], "sample_pairs": [
         {"post": "we raised a seed", "reply": "congrats!"}, {"post": "agents?", "reply": "  "}]})
-    assert "<post>we raised a seed</post>\n<their_reply>congrats!</their_reply>" in pairs
-    assert "<things_i_have_written>" not in pairs and "under 9 characters" in pairs
+    assert "- (we raised a seed) congrats!\n" in pairs and "nice" not in pairs and "under 9 characters" in pairs
 
 
 def test_each_post_lands_in_exactly_one_column(env):
@@ -491,9 +498,9 @@ def test_each_post_lands_in_exactly_one_column(env):
     db.save_profile({
         "handle": "me", "voice": "short", "mentions_enabled": False,
         "directions": [
-            {"name": "AI agents", "want": "WANT-AGENTS", "keywords": ["ai agents"], "per_day": 10},
-            {"name": "consumer AI", "want": "WANT-CONSUMER", "keywords": ["consumer ai"], "per_day": 10},
-            {"name": "People I follow", "want": "WANT-FRIENDS", "use_following": True, "per_day": 10},
+            {"name": "AI agents", "want": "WANT-AGENTS", "keywords": ["ai agents"], "keep": 10},
+            {"name": "consumer AI", "want": "WANT-CONSUMER", "keywords": ["consumer ai"], "keep": 10},
+            {"name": "People I follow", "want": "WANT-FRIENDS", "use_following": True, "keep": 10},
         ],
     })
     feeds = {
@@ -529,8 +536,8 @@ def test_a_failed_search_does_not_lose_what_was_already_read(env):
     """X's rate limit mid-round: posts already read are judged and kept; the rest stays due."""
     settings, db, judge, drafter, meter, _ = env
     db.save_profile({"handle": "me", "voice": "short", "mentions_enabled": False, "directions": [
-        {"name": "A", "want": "a", "keywords": ["first"], "per_day": 10},
-        {"name": "B", "want": "b", "keywords": ["second"], "per_day": 10}]})
+        {"name": "A", "want": "a", "keywords": ["first"], "keep": 10},
+        {"name": "B", "want": "b", "keywords": ["second"], "keep": 10}]})
 
     class Src(FakeSource):
         def search(self, query, since_id, limit, top=False):
@@ -545,38 +552,14 @@ def test_a_failed_search_does_not_lose_what_was_already_read(env):
     assert not any("second" in k for k in db.searched_at())
 
 
-def test_more_brings_posts_the_daily_cap_held_back(env):
-    from datetime import datetime, timedelta, timezone
-    settings, db, judge, drafter, meter, _ = env
-    db.save_profile(db.get_profile() | {"mentions_enabled": False, "directions": [
-        {"name": "A", "want": "a", "keywords": ["k"], "per_day": 1}]})
-    now = datetime.now(timezone.utc)
-
-    def found(id, author, text="agents", days=0):
-        return post(id=id, author_username=author, text=text, created_at=(now - timedelta(days=days)).isoformat())
-
-    posts = [found(str(i), f"u{i}") for i in range(1, 8)]
-    posts += [found("8", "old", days=9), found("9", "dull", text="lunch")]
-    source = FakeSource(posts)
-    pipeline.run(db, settings, source, judge, drafter, meter)
-    assert [i["post_id"] for i in db.list_items("pending")] == ["1"]
-    assert len(pipeline.spare_posts(db, settings)["A"]) == 6  # not the old one, not the dull one
-
-    searches = len(source.calls)
-    assert [pipeline.more(db, settings, source, drafter, "A") for _ in range(3)] == [5, 1, 0]
-    assert len(source.calls) == searches  # nothing new is searched on X
-    items = db.list_items("pending")
-    assert {i["post_id"] for i in items} == {str(i) for i in range(1, 8)}
-    assert all(i["drafts"] and i["direction"] == "A" for i in items)
-
-
 def test_language_applies_to_searches_and_drafts(env):
     settings, db, judge, drafter, meter, completions = env
     db.save_profile(db.get_profile() | {"language": "es"})
     source = FakeSource([post(id="1", author_username="ann", text="agents")])
     pipeline.run(db, settings, source, judge, drafter, meter)
     assert any("lang:es" in q for q, *_ in source.calls) and not any("lang:en" in q for q, *_ in source.calls)
-    assert 'the code "es"' in completions.requests[-1]["messages"][0]["content"]
+    pipeline.write_replies(db, settings, None, drafter, "1")
+    assert 'code "es"' in completions.requests[-1]["messages"][0]["content"]
 
 
 def test_official_api_pays_for_authors_only_when_picked(env, tmp_path):
@@ -584,7 +567,7 @@ def test_official_api_pays_for_authors_only_when_picked(env, tmp_path):
     from app.sources.x_api import XApiSource
     settings, db, judge, drafter, meter, _ = env
     db.save_profile(db.get_profile() | {"mentions_enabled": False, "directions": [
-        {"name": "A", "want": "a", "keywords": ["agents"], "per_day": 10}]})
+        {"name": "A", "want": "a", "keywords": ["agents"], "keep": 10}]})
     users = {"7": {"id": "7", "username": "ann", "name": "Ann", "description": "bio",
                    "public_metrics": {"followers_count": 5}}}
     now = datetime.now(timezone.utc)
@@ -729,11 +712,11 @@ def test_an_ordinary_model_scores_posts():
             if "broken" in user:
                 raise RuntimeError("no answer")
             assert "ABOUT" in system
-            return {"posts": [{"number": 1, "worth_seeing": 80, "on_topic": 120, "repost_better": 0},
-                              {"number": 99, "worth_seeing": 1, "on_topic": 1, "repost_better": 1}]}
+            return {"posts": [{"number": 1, "substance": 80, "on_topic": 120, "repost_better": 0},
+                              {"number": 99, "substance": 1, "on_topic": 1, "repost_better": 1}]}
     posts = [post(id=str(i), author_username="a", text="broken" if i == 10 else "x") for i in range(11)]
     got = ModelJudge(Asker()).judge_posts("ABOUT", posts)
-    assert got == {"0": {"worth_seeing": {"noul": 0.8}, "on_topic": {"noul": 1.0}, "repost_better": {"noul": 0.0}}}
+    assert got == {"0": {"substance": {"noul": 0.8}, "on_topic": {"noul": 1.0}, "repost_better": {"noul": 0.0}}}
 
 
 def test_following_is_read_once_when_it_costs_money(env):
@@ -807,7 +790,7 @@ def test_posts_of_an_interrupted_round_are_scored_by_the_next(env):
     assert len(judge.calls) == calls  # each post is scored once
 
 
-def test_old_posts_are_neither_scored_nor_drafted(env):
+def test_old_posts_are_not_scored(env):
     from datetime import datetime, timedelta, timezone
     settings, db, judge, drafter, meter, _ = env
     old = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
@@ -827,13 +810,12 @@ def test_a_search_says_what_each_column_got(env):
 def test_every_outcome_is_said_in_words():
     import openai
     from app.explain import explain, summary
-    assert summary(0, 0, 0, 0, "X asks for a break") == "The search did not work. X asks for a break."
-    assert summary(9, 9, 1, 0, None) == "Found 1 post for you in 9 new ones."
-    assert summary(9, 9, 5, 2, None, "AI") == "Found 5 posts for AI in 9 new ones. 2 more good posts are ready: press Find more again."
-    assert summary(9, 9, 2, 0, "Oops") == "Found 2 posts for you in 9 new ones. It stopped early. Oops."
-    assert "full for today" in summary(9, 9, 0, 3, None)
-    assert "worth your time" in summary(9, 9, 0, 0, None)
-    assert "Nothing new" in summary(0, 0, 0, 0, None)
+    assert summary(0, 0, 0, "X asks for a break") == "The search did not work. X asks for a break."
+    assert summary(9, 9, 1, None) == "Read 9 new posts, 1 is worth your time."
+    assert summary(9, 9, 2, "Oops") == "Read 9 new posts, 2 are worth your time. It stopped early. Oops."
+    assert "Nothing in there" in summary(9, 9, 0, None)
+    assert "Nothing new" in summary(0, 0, 0, None)
+    assert "enough posts waiting" in summary(0, 0, 0, None, full=True)
     refused = httpx.Response(401, request=httpx.Request("POST", "https://a.test"))
     assert "AI_API_KEY" in explain(openai.AuthenticationError("no", response=refused, body=None))
     assert "connection" in explain(httpx.ConnectError("x"))
@@ -853,9 +835,9 @@ def test_posts_nobody_could_score_are_not_called_worthless(env):
     assert db.latest_run()["summary"] == "The search did not work. Your AI account is out of credit."
 
 
-def test_find_more_searches_one_column_past_its_daily_cap(env):
+def test_find_more_searches_one_column_even_if_it_is_full(env):
     settings, db, judge, drafter, meter, _ = env
-    column = {"name": "A", "want": "agents", "keywords": ["agents"], "per_day": 1}
+    column = {"name": "A", "want": "agents", "keywords": ["agents"], "keep": 1}
     db.save_profile(db.get_profile() | {"handle": "", "directions": [column, {**column, "name": "B", "keywords": ["nurses"]}]})
     asked = []
 
@@ -865,7 +847,8 @@ def test_find_more_searches_one_column_past_its_daily_cap(env):
             return super().search(query, since_id, limit, top)
     posts = [post(id=str(i), author_username=f"p{i}", text="agents?") for i in range(950, 958)]
     stats = pipeline.run(db, settings, Source(posts), judge, drafter, meter, only="A")
-    assert stats["picked"] == pipeline.MORE_AT_ONCE
+    assert stats["picked"] == 8
+    assert pipeline.run(db, settings, Source(posts), judge, drafter, meter, only="A")["searches"]  # full by now
     assert asked and all("agents" in q and since is None for q, since in asked)
     assert {i["direction"] for i in db.list_items("pending")} == {"A"}
-    assert pipeline.column_minutes(replace(settings, search_gap_seconds="4-20")) == 3
+    assert pipeline.column_minutes(replace(settings, search_gap_seconds="4-20")) == 2

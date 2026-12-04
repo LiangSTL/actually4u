@@ -37,7 +37,7 @@ def main() -> None:
     about = prompts.profile_block(profile, direction["want"]) + "\n\n" + prompts.context_block(profile)
     t0 = time.time()
     answers = make_judge(settings, judge_meter).judge_posts(about, posts)
-    scores = {pid: scoring.final_score(a, scoring.heat(p)) for p in posts if (pid := p["id"]) in answers
+    scores = {pid: scoring.final_score(a) for p in posts if (pid := p["id"]) in answers
               for a in [answers[pid]]}
     judge_secs = time.time() - t0
 
@@ -52,11 +52,11 @@ def main() -> None:
     for p in ranked[: args.draft_top]:
         t0 = time.time()
         action = scoring.suggested_action(answers.get(p["id"], {}))
-        reason, drafts = pipeline.draft(p, [], system, drafter, direction=direction, action=action,
-                                        said_today=said_today)
+        drafts = pipeline.draft(p, [], system, drafter, direction=direction, action=action,
+                                said_today=said_today)
         said_today += [d["text"] for d in drafts[:1]]
         print(f"\n== @{p['author_username']} (score {scores.get(p['id'])}, {time.time() - t0:.1f}s)"
-              f"  suggested: {action}\nwhy: {reason}")
+              f"  suggested: {action}")
         for d in drafts:
             print(f"- [{d['mode']}] ({len(d['text'])} characters) {d['text']}\n  background used: {d['context_used'] or 'none'}")
 

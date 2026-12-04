@@ -4,11 +4,10 @@ import asyncio
 import hashlib
 import hmac
 import logging
-import random
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlencode
 
@@ -43,29 +42,11 @@ def _run_once(only: str = "") -> None:
     try:
         meter = Meter()
         pipeline.run(db, settings, make_source(settings), make_judge(settings, meter),
-                     make_drafter(settings, meter), meter, only)
+                     make_drafter(settings, meter, settings.score_model), meter, only)
     except Exception:
         log.exception("run failed")
     finally:
         _run_lock.release()
-
-
-def _last_run_day():
-    """The local day of the last finished run, so a restart or redeploy does not run the day again."""
-    run = db.latest_run()
-    if not run or run.get("status") != "done":
-        return None
-    return datetime.fromisoformat(run["started_at"]).astimezone().date()
-
-
-async def _daily_loop() -> None:
-    last_day = _last_run_day()
-    while True:
-        now = datetime.now()
-        if settings.daily_run_at and now.strftime("%H:%M") >= settings.daily_run_at and last_day != now.date():
-            last_day = now.date()
-            await asyncio.to_thread(_run_once)
-        await asyncio.sleep(60)
 
 
 def in_quiet_hours(hour: int, quiet: str) -> bool:
@@ -77,25 +58,31 @@ def in_quiet_hours(hour: int, quiet: str) -> bool:
     return start <= hour < end if start <= end else hour >= start or hour < end
 
 
-async def _round_loop() -> None:
-    """A small round every RUN_EVERY_MINUTES, give or take a few minutes, and none at night."""
-    every = settings.run_every_minutes * 60
+def due() -> bool:
+    """Whether it is time for a search on its own, as often as the person chose in Settings."""
+    every = pipeline.load_profile(db)["search_every"]
+    if not every or in_quiet_hours(datetime.now().hour, settings.quiet_hours) or searching() or not_ready():
+        return False
+    run = db.latest_run()
+    return not run or datetime.now(timezone.utc) - datetime.fromisoformat(run["started_at"]) >= timedelta(minutes=every)
+
+
+async def _search_when_due() -> None:
     while True:
-        if not in_quiet_hours(datetime.now().hour, settings.quiet_hours):
-            await asyncio.to_thread(_run_once)
-        await asyncio.sleep(every + random.uniform(-0.2, 0.2) * every)
+        try:
+            if due():
+                await asyncio.to_thread(_run_once)
+        except Exception:
+            log.exception("could not start a search")
+        await asyncio.sleep(60)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.close_interrupted()
-    if settings.run_every_minutes:
-        task = asyncio.create_task(_round_loop())
-    else:
-        task = asyncio.create_task(_daily_loop()) if settings.daily_run_at else None
+    task = asyncio.create_task(_search_when_due())
     yield
-    if task:
-        task.cancel()
+    task.cancel()
 
 
 app = FastAPI(title="Actually 4u", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -161,34 +148,17 @@ class SkipBody(BaseModel):
     reason: str = ""
 
 
-class RedraftBody(BaseModel):
+class DraftBody(BaseModel):
     hint: str = ""
 
 
 @app.get("/api/queue")
 def queue(status: str = "pending"):
-    spare = {name: len(posts) for name, posts in pipeline.spare_posts(db, settings).items()}
     since = pipeline.fresh_since()
     items = db.list_items("pending" if status == "older" else status)
     if status in ("pending", "older"):
         items = [i for i in items if bool(i["post_created_at"] and i["post_created_at"] < since) == (status == "older")]
-    return {"items": items, "counts": db.counts(since), "spare": spare}
-
-
-class MoreBody(BaseModel):
-    direction: str
-
-
-@app.post("/api/more")
-def more(body: MoreBody):
-    # One at a time, so two clicks or a running search never draft the same post twice.
-    if not _run_lock.acquire(blocking=False):
-        raise HTTPException(409, "Still busy with the last search. Try again in a minute.")
-    try:
-        return {"added": pipeline.more(db, settings, make_source(settings), make_drafter(settings, Meter()),
-                                       body.direction)}
-    finally:
-        _run_lock.release()
+    return {"items": items, "counts": db.counts(since)}
 
 
 @app.post("/api/items/{post_id}/send")
@@ -217,13 +187,13 @@ def restore(post_id: str):
     return {"ok": True}
 
 
-@app.post("/api/items/{post_id}/redraft")
-def redraft(post_id: str, body: RedraftBody):
+@app.post("/api/items/{post_id}/draft")
+def draft(post_id: str, body: DraftBody):
+    source = make_source(settings) if settings.replies_per_post else None
     try:
-        drafts = pipeline.redraft(db, make_drafter(settings, Meter()), post_id, body.hint)
+        return pipeline.write_replies(db, settings, source, make_drafter(settings, Meter()), post_id, body.hint)
     except KeyError:
         raise HTTPException(404, "No such post in the queue")
-    return {"drafts": drafts}
 
 
 class SuggestBody(BaseModel):
@@ -245,16 +215,22 @@ def searching() -> bool:
     return _run_lock.locked() or bool(run and run["status"] == "running")
 
 
+def not_ready() -> str:
+    """What has to be set up before a search can run, if anything."""
+    if not pipeline.directions(pipeline.load_profile(db)):
+        return "Add a column in Settings first"
+    missing = [name for name, ok in setup.keys(settings) if not ok]
+    return f"Still missing: {', '.join(missing)}. Add it where this app runs, then restart it." if missing else ""
+
+
 class RunBody(BaseModel):
     direction: str = ""  # one column, or all of them
 
 
 @app.post("/api/run")
 def start_run(body: RunBody = RunBody()):
-    if not pipeline.directions(pipeline.load_profile(db)):
-        raise HTTPException(400, "Add a column in Settings first")
-    if missing := [name for name, ok in setup.keys(settings) if not ok]:
-        raise HTTPException(400, f"Still missing: {', '.join(missing)}. Add it where this app runs, then restart it.")
+    if problem := not_ready():
+        raise HTTPException(400, problem)
     if searching():
         return {"started": False, "message": "It is already searching. New posts show up here when it is done."}
     threading.Thread(target=_run_once, args=(body.direction,), daemon=True).start()
@@ -272,8 +248,6 @@ def status():
         "score_threshold": settings.score_threshold,
         "source": settings.x_source,
         "draft_model": settings.draft_model,
-        "daily_run_at": settings.daily_run_at,
-        "run_every_minutes": settings.run_every_minutes,
     }
 
 

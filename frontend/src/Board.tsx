@@ -1,7 +1,7 @@
 import { Button, Spinner, toast } from '@heroui/react'
 import { useRef, useState, type PointerEvent as Press } from 'react'
 
-import { api, minutes, type Item, type Status } from './api'
+import { api, minutes, type Direction, type Item, type Status } from './api'
 import { Card, SkippedStrip } from './Card'
 
 const MENTIONS = 'Mentions'
@@ -9,15 +9,14 @@ const PAGE = 15
 
 type Shared = {
   onCount: (to: 'sent' | 'skipped', by: number) => void
-  onMore: () => Promise<void>
   /** Left out where there is nothing to search for, as on the Older page. */
   search?: { status: Status | null; run: (column: string) => Promise<void> }
 }
-type Props = { items: Item[]; columns: string[]; spare: Record<string, number>; arranged?: string[]; onArrange?: (names: string[]) => void } & Shared
+type Props = { items: Item[]; columns: Direction[]; arranged?: string[]; onArrange?: (names: string[]) => void } & Shared
 
-export default function Board({ items, columns, spare, arranged = [], onArrange, ...shared }: Props) {
+export default function Board({ items, columns, arranged = [], onArrange, ...shared }: Props) {
   const of = (i: Item) => i.direction || MENTIONS
-  const names = [...new Set([...columns, ...items.map(of)])]
+  const names = [...new Set([...columns.map((d) => d.name), ...items.map(of)])]
   const place = (n: string) => (arranged.includes(n) ? arranged.indexOf(n) : arranged.length)
   // Columns stay where they are in the page and only change place on screen, so each keeps its scroll position.
   const [dom] = useState(() => [...names].sort((a, b) => place(a) - place(b)))
@@ -81,7 +80,10 @@ export default function Board({ items, columns, spare, arranged = [], onArrange,
           place={order.indexOf(name)}
           dragging={dragging === name}
           handle={onArrange && all.length > 1 ? { onPointerDown: drag(name), nudge: (by) => nudge(name, by) } : undefined}
-          items={items.filter((i) => of(i) === name)} spare={columns.includes(name) ? (spare[name] ?? 0) : 0} {...shared} />
+          items={items.filter((i) => of(i) === name)}
+          keep={columns.find((d) => d.name === name)?.keep}
+          {...shared}
+        />
       ))}
     </main>
   )
@@ -92,33 +94,19 @@ type Handle = { onPointerDown: (e: Press) => void; nudge: (by: number) => void }
 function Column({
   name,
   items,
-  spare,
+  keep,
   place,
   dragging,
   handle,
   onCount,
-  onMore,
   search,
-}: { name: string; items: Item[]; spare: number; place: number; dragging: boolean; handle?: Handle } & Shared) {
+}: { name: string; items: Item[]; keep?: number; place: number; dragging: boolean; handle?: Handle } & Shared) {
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [sent, setSent] = useState<Set<string>>(new Set())
   const [shown, setShown] = useState(PAGE)
-  const [drafting, setDrafting] = useState(false)
-  const more = async () => {
-    setDrafting(true)
-    try {
-      await api.more(name)
-      setShown((n) => n + PAGE)
-      await onMore()
-    } catch (e) {
-      toast.danger((e as Error).message)
-    } finally {
-      setDrafting(false)
-    }
-  }
   const left = items.filter((i) => !sent.has(i.post_id))
   const looking = search?.status?.looking_for === name
-  const busy = drafting || !!search?.status?.running
+  const waiting = left.filter((i) => !skipped.has(i.post_id)).length
 
   // Skipping is instant; the card shrinks to a strip in the same place, where it can be undone.
   const mark = async (item: Item, skip: boolean) => {
@@ -149,7 +137,7 @@ function Column({
     >
       <h2 className="flex items-center gap-2 px-1 pt-3.5 pb-1.5 text-[15px] font-semibold max-sm:pt-5 max-sm:pb-3">
         {name}
-        <span className="font-normal text-muted">{left.filter((i) => !skipped.has(i.post_id)).length || ''}</span>
+        <span className="font-normal text-muted">{waiting || ''}</span>
         {handle && (
           <button
             aria-label={`Move ${name}. Drag it, or use the left and right arrow keys.`}
@@ -191,16 +179,16 @@ function Column({
         {!left.length && <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted">You have seen everything here.</p>}
         {left.length <= shown && search && (
           <div className="text-center">
-            <Button variant="outline" fullWidth isDisabled={busy} onPress={spare ? more : () => search.run(name)}>
-              {(drafting || looking) && <Spinner size="sm" />}
-              {drafting ? 'Writing drafts…' : looking ? 'Looking for more…' : 'Find more'}
+            <Button variant="outline" fullWidth isDisabled={search.status?.running} onPress={() => search.run(name)}>
+              {looking && <Spinner size="sm" />}
+              {looking ? 'Searching…' : 'Find more'}
             </Button>
-            <p className="mt-1.5 text-[13px] text-muted">
-              {drafting || (spare && !looking)
-                ? `${spare} good ${spare === 1 ? 'post is' : 'posts are'} already found. Takes about a minute.`
-                : busy && !looking
-                  ? 'Waiting for the current search to finish.'
-                  : `Searches X for this column only. Takes about ${minutes(search.status?.column_minutes ?? 1)}.`}
+            <p className="mt-1.5 text-[13px] text-balance text-muted">
+              {search.status?.running && !looking
+                ? 'Waiting for the current search to finish.'
+                : `Searches X for this column only. Takes about ${minutes(search.status?.column_minutes ?? 1)}.${
+                    keep && waiting >= keep && !looking ? ` Find posts skips it while ${keep} or more are waiting.` : ''
+                  }`}
             </p>
           </div>
         )}

@@ -17,7 +17,7 @@ First, what I want to see:
 2. **What I want out of X.** Keeping up with my field, a hobby, friends, customers, work, learning? What am I afraid of missing?
 3. **Which conversations matter to me.** Turn these into two to four columns. For each one find out what a great post looks like, with an example,
    what is noise, and any accounts I want to watch. Columns must not overlap. Ask whether I also want one for people I follow.
-4. **How many posts a day** I will really look at. Start with 10 per column if I am not sure.
+4. **How many posts to keep ready** in each column. With that many waiting, it is not searched again. Start with 10 if I am not sure.
 5. **What I know from experience.** This helps judge which posts fit me.
 
 Then ask whether I also want help replying. If I do:
@@ -54,7 +54,7 @@ Show me a short summary first and ask if anything is wrong. Then reply with one 
       "accounts": ["one_handle", "another_handle"],
       "keywords": ["search query", "another query"],
       "use_following": false,
-      "per_day": 10
+      "keep": 10
     }
   ]
 }

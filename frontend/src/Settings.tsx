@@ -6,7 +6,7 @@ import { api, type Direction, type Profile } from './api'
 import Import from './Import'
 
 const lines = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean)
-const NEW: Direction = { name: '', enabled: true, want: '', reply_style: '', accounts: [], keywords: [], use_following: false, per_day: 10 }
+const NEW: Direction = { name: '', enabled: true, want: '', reply_style: '', accounts: [], keywords: [], use_following: false, keep: 10 }
 
 function Panel({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -50,6 +50,37 @@ function Language({ value, onChange }: { value: string; onChange: (v: string) =>
           {[...new Set([...LANGUAGES, value])].map((code) => (
             <ListBox.Item key={code} id={code} textValue={languageName.of(code)}>
               {languageName.of(code)}
+              <ListBox.ItemIndicator />
+            </ListBox.Item>
+          ))}
+        </ListBox>
+      </Select.Popover>
+    </Select>
+  )
+}
+
+const TIMES: [number, string][] = [
+  [0, 'Only when I press Find posts'],
+  [60, 'Every hour'],
+  [180, 'Every 3 hours'],
+  [360, 'Every 6 hours'],
+  [1440, 'Once a day'],
+]
+
+function SearchEvery({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  return (
+    <Select value={value} onChange={(v) => v !== null && onChange(Number(v))} variant="secondary" fullWidth>
+      <Label>Search for new posts</Label>
+      <Select.Trigger>
+        <Select.Value />
+        <Select.Indicator />
+      </Select.Trigger>
+      <Description>Columns that have enough posts ready are left out, so they cost nothing.</Description>
+      <Select.Popover>
+        <ListBox>
+          {TIMES.map(([id, name]) => (
+            <ListBox.Item key={id} id={id} textValue={name}>
+              {name}
               <ListBox.ItemIndicator />
             </ListBox.Item>
           ))}
@@ -111,7 +142,7 @@ function Column({ d, onChange, onRemove }: { d: Direction; onChange: (d: Directi
           <Button slot="trigger" variant="ghost" className="h-auto w-full justify-start gap-3 px-4 py-3 text-left">
             <Disclosure.Indicator />
             <span className={`min-w-0 flex-1 truncate font-medium ${d.enabled ? '' : 'text-muted'}`}>{d.name || 'New column'}</span>
-            <span className="text-sm font-normal text-muted">{d.per_day} a day</span>
+            <span className="text-sm font-normal text-muted">keeps {d.keep}</span>
           </Button>
         </Disclosure.Heading>
         <Switch size="sm" isSelected={d.enabled} onChange={(enabled) => set({ enabled })} aria-label={`Search for ${d.name || 'this column'}`}>
@@ -152,11 +183,11 @@ function Column({ d, onChange, onRemove }: { d: Direction; onChange: (d: Directi
             rows={4}
             value={d.want}
             onChange={(want) => set({ want })}
-            hint="Every post found above is scored against this. Say what you want to see, and what to skip."
+            hint="Say what you want to see, and what to skip. You get every post that fits and says something concrete."
           />
           <Field label="How to reply" rows={2} value={d.reply_style} onChange={(reply_style) => set({ reply_style })} />
           <div className="flex items-end justify-between gap-4">
-            <Amount label="Posts a day" min={1} value={d.per_day} onChange={(per_day) => set({ per_day })} />
+            <Amount label="Posts to keep ready" min={1} value={d.keep} onChange={(keep) => set({ keep })} />
             <Button variant="danger-soft" onPress={onRemove}>
               Remove column
             </Button>
@@ -185,7 +216,7 @@ export default function Settings({ saved, onSaved }: { saved: Profile; onSaved: 
     if (new Set(names).size < names.length) return toast.danger('Two columns have the same name')
     setBusy(true)
     try {
-      const clean = { ...p, handle: p.handle.trim().replace(/^@/, ''), mentions_enabled: p.mentions_per_day > 0, directions: p.directions.map((d) => ({ ...d, name: d.name.trim() })) }
+      const clean = { ...p, handle: p.handle.trim().replace(/^@/, ''), mentions_enabled: p.mentions_keep > 0, directions: p.directions.map((d) => ({ ...d, name: d.name.trim() })) }
       await api.saveProfile(clean)
       setP(clean)
       onSaved(clean)
@@ -199,7 +230,7 @@ export default function Settings({ saved, onSaved }: { saved: Profile; onSaved: 
 
   return (
     <main className="mx-auto grid w-full max-w-[44rem] gap-6 px-4 py-6 sm:px-6">
-      <Panel title="Columns" hint="Each one is searched on its own. A post only ever shows up in one of them.">
+      <Panel title="Columns" hint="Once a column has enough posts ready, it is not searched again until you have gone through some.">
         <div className="grid gap-3">
           {p.directions.map((d, i) => (
             <Column
@@ -224,7 +255,8 @@ export default function Settings({ saved, onSaved }: { saved: Profile; onSaved: 
             Add a column
           </Button>
         </div>
-        <Amount label="Mentions of me a day" min={0} value={p.mentions_per_day} onChange={(mentions_per_day) => set({ mentions_per_day })} />
+        <Amount label="Mentions of me" min={0} value={p.mentions_keep} onChange={(mentions_keep) => set({ mentions_keep })} />
+        <SearchEvery value={p.search_every} onChange={(search_every) => set({ search_every })} />
       </Panel>
 
       {p.directions.some((d) => d.use_following) && (

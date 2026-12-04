@@ -1,4 +1,4 @@
-"""One run: for each direction, read new posts, let Jev pick the ones worth seeing, draft replies."""
+"""One run: fill the columns that have room. Read new posts, score them, show every one that is good enough. Replies are written on request."""
 
 import json
 import logging
@@ -18,25 +18,30 @@ log = logging.getLogger(__name__)
 QUERY_MAX_LEN = 480
 FOLLOWING_LIMIT = 2_000
 FOLLOWING_MAX_AGE = timedelta(days=7)
-# Replying to the same person over and over reads as a reply guy; spread replies across people.
-PER_AUTHOR_PER_DAY = 2
 FRESH_FOR = timedelta(days=3)
 
 
 def empty_profile() -> dict:
     return {"handle": "", "language": "en", "about_me": "", "background": "", "never_say": "", "voice": "", "sample_posts": [], "following": [],
-            "mentions_per_day": 10, "directions": []}
+            "mentions_keep": 10, "search_every": 0, "directions": []}
 
 
 def load_profile(db: DB) -> dict:
-    return empty_profile() | (db.get_profile() or {})
+    saved = db.get_profile() or {}
+    # Profiles saved when the number was a daily limit.
+    if "mentions_per_day" in saved:
+        saved["mentions_keep"] = saved.pop("mentions_per_day")
+    for d in saved.get("directions") or []:
+        if "per_day" in d:
+            d["keep"] = d.pop("per_day")
+    return empty_profile() | saved
 
 
 MENTIONS = "Mentions"
 
 
 def directions(profile: dict) -> list[dict]:
-    """The directions to search this run, each with its own filter, sources and daily cap.
+    """The directions to search this run, each with its own filter, sources and number of posts to keep.
 
     Posts mentioning the handle are their own direction, since those are conversations the person is
     already in.
@@ -53,7 +58,7 @@ def directions(profile: dict) -> list[dict]:
             "accounts": [h for a in d.get("accounts", []) if (h := a.strip().lstrip("@"))],
             "use_following": bool(d.get("use_following")),
             "keywords": [k.strip() for k in d.get("keywords", []) if k.strip()],
-            "per_day": int(d.get("per_day") or 10),
+            "keep": int(d.get("keep") or 10),
         })
     handle = (profile.get("handle") or "").lstrip("@")
     if handle and profile.get("mentions_enabled", True):
@@ -65,7 +70,7 @@ def directions(profile: dict) -> list[dict]:
             "mentions_of": handle,
             "accounts": [],
             "keywords": [],
-            "per_day": int(profile.get("mentions_per_day") or 10),
+            "keep": int(profile.get("mentions_keep") or 10),
         })
     return out
 
@@ -189,10 +194,10 @@ def column_searches(plan: list[tuple[dict, list[dict]]], searched: dict[str, str
 
 
 def column_minutes(settings: Settings) -> int:
-    """About how long "Find more" takes: its searches, then a draft for each post it keeps."""
+    """About how long "Find more" takes."""
     lo, _, hi = settings.search_gap_seconds.partition("-")
     wait = (float(lo or 0) + float(hi or lo or 0)) / 2
-    return max(1, round((COLUMN_SEARCHES * (wait + 2) + MORE_AT_ONCE * (wait + 6) + 10) / 60))
+    return max(1, round((COLUMN_SEARCHES * (wait + 2) + 15) / 60))
 
 
 def start_of_today() -> str:
@@ -208,9 +213,9 @@ def gap(settings: Settings) -> float:
     return random.uniform(lo, float(hi or lo))
 
 
-def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter, only: str = "") -> dict:
-    """judge: something with judge_posts(about, posts) -> {id: answers}; drafter: ask_json(...).
-    only: the one column to find more for. The person asked, so its daily cap does not apply."""
+def run(db: DB, settings: Settings, source: Source, judge, writer, meter: Meter, only: str = "") -> dict:
+    """judge: something with judge_posts(about, posts) -> {id: answers}; writer: ask_json(...), says why a post is worth seeing.
+    only: the one column to find more for. The person asked, so it does not matter that it is full."""
     run_id = db.start_run()
     stats = {"posts_read": 0, "posts_new": 0, "picked": 0, "x_cost_usd": 0.0}
     by_direction = {}
@@ -225,16 +230,12 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
                 if d.get("use_following"):
                     d["accounts"] = list(dict.fromkeys(d["accounts"] + follows))
         plan = [(d, build_queries(d)) for d in dirs]
+        # A column with enough posts waiting is left alone. The person can still ask for more.
+        waiting = db.waiting(fresh_since())
+        full = [] if only else [d["name"] for d in dirs if waiting.get(d["name"], 0) >= d["keep"]]
         chosen = (column_searches(plan, db.searched_at()) if only
-                  else plan_round(plan, db.searched_at(), settings.searches_per_round))
-        system = draft_system(db, profile)
-        # Daily caps and "already said" count the whole day, since a day is many small rounds.
-        today = start_of_today()
-        picked_today = db.picked_by_direction(today)
-        said_today = db.drafted_since(today)
-        # Mentions are conversations I am already in, so they are neither capped nor counted.
+                  else plan_round([x for x in plan if x[0]["name"] not in full], db.searched_at(), settings.searches_per_round))
         day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
-        per_author = db.picked_by_author(day_ago, exclude_direction=MENTIONS)
         stats["searches"] = 0
 
         # 1. Read: every direction's searches, before any judging, so posts can be routed by content.
@@ -285,55 +286,36 @@ def run(db: DB, settings: Settings, source: Source, judge, drafter, meter: Meter
             # Otherwise the person would hear that nothing was worth their time. The next search tries these again.
             raise RuntimeError(getattr(judge, "problem", "") or "The new posts could not be scored. Try again in a few minutes")
 
-        # 3. Pick and draft, column by column.
+        # 3. Show every post that is good enough, column by column.
         for d, _ in plan:
             mine, answers = judged[d["name"]]
-            if not mine:
-                by_direction[d["name"]] = {"new": len(found[d["name"]]), "picked": 0}
-                continue
-            heats = {p["id"]: scoring.heat(p) for p in mine}
-            scores = {pid: sc for pid, a in answers.items()
-                      if (sc := scoring.final_score(a, heats[pid])) is not None}
-            ranked = sorted((p for p in mine if p["id"] in scores), key=lambda p: scores[p["id"]], reverse=True)
-            room = MORE_AT_ONCE if only else max(0, d["per_day"] - picked_today.get(d["name"], 0))
-            picked, capped = [], set()
-            for p in ranked:
-                if scores[p["id"]] < settings.score_threshold or len(picked) >= room:
-                    break
-                author = p["author_username"].lower()
-                if not d.get("mentions_of"):
-                    if per_author.get(author, 0) >= PER_AUTHOR_PER_DAY:
-                        capped.add(p["id"])
-                        continue
-                    per_author[author] = per_author.get(author, 0) + 1
-                picked.append(p)
-            picked_ids = {p["id"] for p in picked}
-            name_authors(db, source, picked)
-            picked = [p for p in picked if p["author_username"].lower() != handle]
-            for p in ranked:
-                if p["id"] not in picked_ids:
-                    reason = f"Already suggested {PER_AUTHOR_PER_DAY} posts by this person today" if p["id"] in capped else ""
-                    db.insert_item(p["id"], scores[p["id"]], reason, "", None, "skipped_by_ai", run_id,
-                                   direction=d["name"], heat=heats[p["id"]],
-                                   suggested_action=scoring.suggested_action(answers[p["id"]]))
-            for post in picked:
-                time.sleep(gap(settings))
-                queue_post(db, settings, source, drafter, system, d, post, scores[post["id"]], heats[post["id"]],
-                           scoring.suggested_action(answers[post["id"]]), run_id, said_today)
-            stats["picked"] += len(picked)
-            by_direction[d["name"]] = {"new": len(found[d["name"]]), "picked": len(picked)}
-            log.info("run %s / %s: %s new, %s picked", run_id, d["name"], len(mine), len(picked))
+            good = []
+            for p in mine:
+                heat = scoring.heat(p)
+                score = scoring.final_score(answers[p["id"]]) if p["id"] in answers else None
+                if score is None:
+                    continue
+                p = p | {"score": score, "heat": heat, "suggested_action": scoring.suggested_action(answers[p["id"]])}
+                if score >= settings.score_threshold:
+                    good.append(p)
+                else:
+                    db.insert_item(p["id"], score, "", "", None, "skipped_by_ai", run_id, direction=d["name"], heat=heat,
+                                   suggested_action=p["suggested_action"])
+            n = show(db, source, writer, profile, d, good, run_id)
+            stats["picked"] += n
+            by_direction[d["name"]] = {"new": len(mine), "picked": n}
+            log.info("run %s / %s: %s new, %s picked", run_id, d["name"], len(mine), n)
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
-        held = sum(len(p) for name, p in spare_posts(db, settings).items() if only in ("", name))
-        columns = [{"name": name, "searches": ran[name], **n} for name, n in by_direction.items()]
+        columns = [{"name": name, "searches": ran[name], "full": name in full, **n} for name, n in by_direction.items()]
         db.finish_run(run_id, status="done", error=read_error, llm_cost_usd=meter.cost_usd, **stats,
                       columns=json.dumps(columns),
-                      summary=summary(stats["posts_read"], stats["posts_new"], stats["picked"], held, read_error, only))
+                      summary=summary(stats["posts_read"], stats["posts_new"], stats["picked"], read_error,
+                                      full=len(full) == len(dirs)))
     except Exception as e:
         log.exception("run %s failed", run_id)
         stats["x_cost_usd"] = getattr(source, "cost_usd", 0.0)
         db.finish_run(run_id, status="failed", error=str(e), llm_cost_usd=meter.cost_usd, **stats,
-                      summary=summary(0, 0, stats["picked"], 0, explain(e)))
+                      summary=summary(0, 0, stats["picked"], explain(e)))
         raise
     return {**stats, "run_id": run_id, "llm_cost_usd": meter.cost_usd, "directions": by_direction}
 
@@ -345,50 +327,40 @@ def name_authors(db: DB, source: Source, posts: list[dict]) -> None:
         db.update_authors(posts)
 
 
-def queue_post(db: DB, settings: Settings, source: Source, drafter, system: str, direction: dict, post: dict,
-               score: int, heat: float | None, action: str, run_id: int, said_today: list[str]) -> None:
-    """Draft replies to one post and put it in front of the person."""
-    thread = fetch_thread(source, post["id"], settings.replies_per_post)
-    reason, drafts = draft(post, thread, system, drafter, direction=direction, action=action, said_today=said_today)
-    said_today += [x["text"] for x in drafts]
-    db.insert_item(post["id"], score, reason, "", drafts, "pending", run_id, thread,
-                   direction=direction["name"], heat=heat, suggested_action=action)
+def show(db: DB, source: Source, writer, profile: dict, direction: dict, posts: list[dict], run_id: int) -> int:
+    """Put scored posts in front of the person, each with a line on why. How many there were."""
+    name_authors(db, source, posts)
+    me = (profile.get("handle") or "").lower()
+    posts = [p for p in posts if p["author_username"].lower() != me]
+    why = reasons(writer, profile, direction, posts)
+    for p in posts:
+        db.insert_item(p["id"], p["score"], why.get(p["id"], ""), "", None, "pending", run_id, direction=direction["name"],
+                       heat=p["heat"], suggested_action=p["suggested_action"])
+    return len(posts)
 
 
-MORE_AT_ONCE = 5
+REASONS_AT_ONCE = 20
+
+
+def reasons(writer, profile: dict, direction: dict, posts: list[dict]) -> dict[str, str]:
+    """Post id -> why it is worth seeing. Nice to have, so a failure here does not cost us the posts."""
+    if len(posts) > REASONS_AT_ONCE:
+        return (reasons(writer, profile, direction, posts[:REASONS_AT_ONCE])
+                | reasons(writer, profile, direction, posts[REASONS_AT_ONCE:]))
+    if not posts:
+        return {}
+    try:
+        rows = writer.ask_json(system=prompts.why_system(profile, direction), user=prompts.why_user(posts),
+                               schema=prompts.WHY_SCHEMA, name="reasons")["posts"]
+    except Exception as e:
+        log.warning("could not say why %s posts are worth seeing: %s", len(posts), e)
+        return {}
+    return {posts[r["number"] - 1]["id"]: r["why"].strip() for r in rows if 1 <= r["number"] <= len(posts)}
 
 
 def fresh_since() -> str:
-    """Posts made before this are old news: they move out of the way, and are not offered as More."""
+    """Posts made before this are old news: they move out of the way."""
     return (datetime.now(timezone.utc) - FRESH_FOR).isoformat(timespec="seconds")
-
-
-def spare_posts(db: DB, settings: Settings) -> dict[str, list[dict]]:
-    """For each column, good posts already found and scored that went past its daily cap."""
-    now = datetime.now(timezone.utc)
-    seen = db.picked_by_author((now - timedelta(days=1)).isoformat(timespec="seconds"), exclude_direction=MENTIONS)
-    out: dict[str, list[dict]] = {}
-    for p in db.spare(settings.score_threshold, fresh_since()):
-        author = p["author_username"].lower()
-        if seen.get(author, 0) < PER_AUTHOR_PER_DAY:
-            seen[author] = seen.get(author, 0) + 1
-            out.setdefault(p["direction"], []).append(p)
-    return out
-
-
-def more(db: DB, settings: Settings, source: Source, drafter, name: str) -> int:
-    """Draft the next few spare posts of one column. The person asked, so the daily cap does not apply."""
-    profile = load_profile(db)
-    direction = next((d for d in directions(profile) if d["name"] == name), None)
-    posts = spare_posts(db, settings).get(name, [])[:MORE_AT_ONCE] if direction else []
-    if not posts:
-        return 0
-    name_authors(db, source, posts)
-    system, said_today = draft_system(db, profile), db.drafted_since(start_of_today())
-    for p in posts:
-        queue_post(db, settings, source, drafter, system, direction, p, p["score"], p["heat"],
-                   p["suggested_action"] or "reply", p["run_id"], said_today)
-    return len(posts)
 
 
 def route(plan, found: dict, profile: dict, context: str, judge) -> dict:
@@ -429,11 +401,10 @@ def route(plan, found: dict, profile: dict, context: str, judge) -> dict:
         posts = [p for p, _ in pool]
         per_topic = {d["name"]: judge.judge_posts(about[d["name"]], posts) for d in topics}
         for p, origin in pool:
-            heat = scoring.heat(p)
             best, best_score = None, None
             for d in topics:
                 a = per_topic[d["name"]].get(p["id"])
-                sc = scoring.final_score(a, heat) if a is not None else None
+                sc = scoring.final_score(a) if a is not None else None
                 if sc is None:
                     continue
                 if best is None or sc > best_score or (sc == best_score and d["name"] == origin):
@@ -446,15 +417,8 @@ def route(plan, found: dict, profile: dict, context: str, judge) -> dict:
     return out
 
 
-def draft_system(db: DB, profile: dict) -> str:
-    """Built once per run so every draft call shares the same cached prefix."""
-    return prompts.draft_system(profile, db.recent_feedback())
-
-
 def fetch_thread(source: Source, post_id: str, limit: int) -> list[dict]:
-    """Replies others left; a failure here should not cost us the pick."""
-    if limit <= 0:
-        return []
+    """Replies others left; a failure here should not cost us the draft."""
     try:
         return source.replies(post_id, limit)
     except Exception as e:
@@ -464,29 +428,27 @@ def fetch_thread(source: Source, post_id: str, limit: int) -> list[dict]:
 
 def draft(post: dict, thread: list[dict], system: str, drafter, hint: str = "",
           direction: dict | None = None, action: str = "reply",
-          said_today: list[str] | None = None) -> tuple[str, list[dict]]:
-    """(reason, drafts)."""
+          said_today: list[str] | None = None) -> list[dict]:
     try:
         out = drafter.ask_json(system=system,
                                user=prompts.draft_user(post, thread, hint, direction, action, said_today),
                                schema=prompts.DRAFT_SCHEMA, name="reply_drafts")
     except Refused as e:
         log.warning("draft for %s declined (%s)", post["id"], e)
-        return "", []
-    return out["reason"], [d | {"text": d["text"].strip()} for d in out["drafts"]]
+        return []
+    return [d | {"text": d["text"].strip()} for d in out["drafts"]]
 
 
-def redraft(db: DB, drafter, post_id: str, hint: str) -> list[dict]:
+def write_replies(db: DB, settings: Settings, source: Source | None, drafter, post_id: str, hint: str = "") -> dict:
+    """Draft replies to one post, because the person asked: {drafts, thread}. `source` reads what others replied."""
     item = db.get_item(post_id)
     if item is None:
         raise KeyError(post_id)
     profile = load_profile(db)
-    system = draft_system(db, profile)
-    post = {k: item[k] for k in ("author_username", "author_name", "author_bio", "author_followers", "text",
-                                 "likes", "replies")}
+    thread = item["thread"] or (fetch_thread(source, post_id, settings.replies_per_post) if source else [])
     direction = next((d for d in directions(profile) if d["name"] == item.get("direction")), None)
-    _, drafts = draft(post | {"id": post_id}, item["thread"], system, drafter, hint, direction,
-                      item.get("suggested_action") or "reply")
+    drafts = draft(item | {"id": post_id}, thread, prompts.draft_system(profile, db.recent_feedback()), drafter, hint, direction,
+                   item.get("suggested_action") or "reply", db.sent_since(start_of_today()))
     if drafts:
-        db.update_drafts(post_id, drafts)
-    return drafts
+        db.update_drafts(post_id, drafts, thread)
+    return {"drafts": drafts, "thread": thread}

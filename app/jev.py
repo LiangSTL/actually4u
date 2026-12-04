@@ -2,7 +2,7 @@
 
 Jev bills input only (about $0.042 per 1M tokens) and returns scores, not text, so it judges
 which posts are worth seeing; app/scoring.py turns its answers into the queue order, and the drafter
-writes the reason and the reply for the ones picked.
+writes the reply when asked.
 """
 
 import asyncio
@@ -19,18 +19,21 @@ CONCURRENCY = 10
 MAX_POST_CHARS = 2_000
 
 QUESTIONS = {
-    "worth_seeing": {
-        "type": "noul",
-        "instructions": (
-            "The person described under ABOUT ME would be glad they saw this POST today, whether or not they "
-            "reply: it fits what they want to see and gives them something, such as news, an idea, a useful "
-            "resource, or a person or conversation worth knowing about. A post that only contains a keyword "
-            "but gives them nothing is not worth seeing."
-        ),
-    },
     "on_topic": {
         "type": "noul",
-        "instructions": "The POST is about something the person under ABOUT ME says they want to see.",
+        "instructions": (
+            "The POST is what ABOUT ME asks for under what_i_want_to_see, and is not something it says to skip. "
+            "Mentioning a keyword in passing is not enough."
+        ),
+    },
+    "substance": {
+        "type": "noul",
+        "instructions": (
+            "The POST itself gives the reader at least one concrete thing: news, a fact or number, first-hand experience, "
+            "a method or resource, an event to go to, a person or job to contact, a real question about a specific problem, "
+            "or an opinion with a reason behind it. A slogan, vague praise, a joke with no point, engagement bait, or a post "
+            "that means nothing without its link or image gives none of these."
+        ),
     },
     "repost_better": {
         "type": "noul",

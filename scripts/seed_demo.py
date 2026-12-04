@@ -25,14 +25,14 @@ PROFILE = {
     "never_say": "Revenue or customer names",
     "voice": "Short and plain, usually one line. Lowercase is fine.",
     "sample_posts": ["the front desk knew this three years ago"],
-    "mentions_per_day": 10,
+    "mentions_keep": 10,
     "directions": [
         {"name": CLINICS, "want": "People who run or build software for clinics, talking about what breaks.",
-         "keywords": ['"no-shows" clinic', '"front desk" (EHR OR scheduling)'], "accounts": [], "per_day": 10},
+         "keywords": ['"no-shows" clinic', '"front desk" (EHR OR scheduling)'], "accounts": [], "keep": 10},
         {"name": HIRING, "want": "Engineers and designers who say they are open to a new role.",
-         "keywords": ['"open to work" (engineer OR designer) health'], "accounts": [], "per_day": 10},
+         "keywords": ['"open to work" (engineer OR designer) health'], "accounts": [], "keep": 10},
         {"name": FOLLOWING, "want": "News and questions from people I follow.", "use_following": True,
-         "keywords": [], "accounts": [], "per_day": 10},
+         "keywords": [], "accounts": [], "keep": 10},
     ],
 }
 

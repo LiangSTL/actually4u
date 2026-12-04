@@ -46,22 +46,23 @@ Or fill in Settings yourself. To put it online, [compare the options](hosting.md
 ## What it costs
 
 You pay X and the AI company directly; there is no subscription. With the official
-[X API](https://docs.x.com/x-api/getting-started/pricing), a search that reads 200 posts and shows you 30 costs about $1.90:
+[X API](https://docs.x.com/x-api/getting-started/pricing), a search that reads 200 posts and shows you 40 costs about $1.45:
 
 | | |
 |---|---|
 | Read 200 posts | $1.00 |
-| Look up who wrote the 30 you see | $0.30 |
-| Draft 30 replies with `gpt-5.5` | $0.60 |
+| Look up who wrote the 40 you see | $0.40 |
 | Score the posts | A few cents |
 
-Set a spending limit in the [X console](https://console.x.com) before your first search. To spend less, lower `MAX_POSTS_PER_RUN` and the daily
-number on each column, or choose a cheaper `DRAFT_MODEL`.
+A reply is only written when you press Generate reply. With `gpt-5.5` that is a cent or two.
+
+Set a spending limit in the [X console](https://console.x.com) before your first search. To spend less, lower `MAX_POSTS_PER_RUN`, or the number of posts
+each column keeps ready: a column that has enough is not searched.
 
 A column for everyone you follow needs that list once. Your AI can read it in your browser for free, or the API does it for $0.01 a person
 ([the choices](following.md)).
 
-It only searches when you press the button. `RUN_EVERY_MINUTES=15` keeps it running through the day. Every setting is explained in
+It only searches when you press the button, unless you choose a time in Settings. Every other setting is explained in
 [.env.example](../.env.example).
 
 ## Commands
@@ -69,7 +70,7 @@ It only searches when you press the button. `RUN_EVERY_MINUTES=15` keeps it runn
 | Command | What it does |
 |---|---|
 | `python -m app.cli serve` | Start the page |
-| `python -m app.cli run` | Find and draft once, then exit |
+| `python -m app.cli run` | Find posts once, then exit |
 | `python -m app.cli check` | Show what is set up and what is missing |
 | `python -m app.cli import-profile <file>` | Save the answers from the interview |
 | `python -m app.cli queries` | Print the X searches your settings produce |

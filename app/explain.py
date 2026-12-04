@@ -32,21 +32,17 @@ def posts(n: int, kind: str = "") -> str:
     return f"{n} {kind}{'post' if n == 1 else 'posts'}"
 
 
-def summary(read: int, new: int, picked: int, held: int, error: str | None, only: str = "") -> str:
-    """One search, for the top of the page. `held`: good posts that did not fit under today's limits.
-    `only`: the one column that was searched."""
+def summary(read: int, new: int, picked: int, error: str | None, full: bool = False) -> str:
+    """One search, for the top of the page.
+    `full`: every column had enough posts waiting, so X was not searched."""
     if error and not read and not picked:
         return f"The search did not work. {error}."
     if picked:
-        said = f"Found {posts(picked)} for {only or 'you'}" + (f" in {new} new ones." if new else ".")
-        if held and only:
-            said += f" {posts(held, 'more good ')} {'is' if held == 1 else 'are'} ready: press Find more again."
-        elif held:
-            said += f" {posts(held, 'more good ')} did not fit under today's limits: press Find more under a column."
-    elif held:
-        said = f"Your columns are full for today. {posts(held, 'good ')} did not fit: press Find more under a column."
+        said = (f"Read {posts(new, 'new ')}, " if new else "") + f"{picked} {'is' if picked == 1 else 'are'} worth your time."
     elif new:
         said = f"Read {posts(new, 'new ')}. Nothing in there was worth your time."
+    elif full:
+        said = "Every column has enough posts waiting, so there was no need to search. Press Find more under a column to search it anyway."
     else:
         said = "Nothing new on X since the search before."
     return said + (f" It stopped early. {error}." if error else "")

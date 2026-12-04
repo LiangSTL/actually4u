@@ -31,7 +31,8 @@ export type Direction = {
   accounts: string[]
   keywords: string[]
   use_following: boolean
-  per_day: number
+  /** With this many posts waiting, the column is not searched. */
+  keep: number
 }
 export type Profile = {
   handle: string
@@ -43,7 +44,9 @@ export type Profile = {
   sample_posts: string[]
   following: string[]
   sample_pairs?: unknown[]
-  mentions_per_day: number
+  mentions_keep: number
+  /** Minutes between searches it starts by itself; 0 means never. */
+  search_every: number
   mentions_enabled?: boolean
   directions: Direction[]
   /** How the person arranged the board. */
@@ -53,10 +56,8 @@ export type Status = {
   running: boolean
   looking_for: string
   column_minutes: number
-  run_every_minutes: number
   searches_per_round: number
   score_threshold: number
-  daily_run_at: string
   latest_run: null | {
     id: number
     status: string
@@ -66,7 +67,7 @@ export type Status = {
     error: string | null
     summary: string | null
     /** What each column got. Empty for searches made before this was kept. */
-    columns: { name: string; searches: number; new: number; picked: number }[]
+    columns: { name: string; searches: number; new: number; picked: number; full?: boolean }[]
   }
 }
 export type Counts = Partial<Record<'pending' | 'older' | 'sent' | 'skipped', number>>
@@ -102,15 +103,14 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   login: (password: string) => call('POST', '/login', { password }),
-  queue: (status: string) => call<{ items: Item[]; counts: Counts; spare: Record<string, number> }>('GET', `/queue?status=${status}`),
+  queue: (status: string) => call<{ items: Item[]; counts: Counts }>('GET', `/queue?status=${status}`),
   status: () => call<Status>('GET', '/status'),
-  more: (direction: string) => call<{ added: number }>('POST', '/more', { direction }),
   run: (direction = '') => call<{ started: boolean; message?: string }>('POST', '/run', { direction }),
   send: (id: string, text: string, action: Action) =>
     call<{ intent_url: string }>('POST', `/items/${id}/send`, { text, action }),
   skip: (id: string, reason = '') => call('POST', `/items/${id}/skip`, { reason }),
   restore: (id: string) => call('POST', `/items/${id}/restore`),
-  redraft: (id: string, hint: string) => call<{ drafts: Draft[] }>('POST', `/items/${id}/redraft`, { hint }),
+  draft: (id: string, hint = '') => call<{ drafts: Draft[]; thread: Reply[] }>('POST', `/items/${id}/draft`, { hint }),
   profile: () => call<Profile>('GET', '/profile'),
   saveProfile: (p: Profile) => call<Profile>('PUT', '/profile', p),
   suggest: (d: Direction) =>

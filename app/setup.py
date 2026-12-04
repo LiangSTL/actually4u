@@ -24,7 +24,7 @@ class Direction(BaseModel):
     accounts: list[str] = []
     keywords: list[str] = []
     use_following: bool = False
-    per_day: int = Field(10, ge=1, le=100)
+    keep: int = Field(10, ge=1, le=100)
     enabled: bool = True
 
 

@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .scoring import HEAT_POINTS
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS posts (
     id TEXT PRIMARY KEY,
@@ -30,7 +32,7 @@ CREATE TABLE IF NOT EXISTS items (
     reason TEXT,
     angle TEXT,
     drafts TEXT,            -- JSON list of {text, mode, context_used}
-    thread TEXT,            -- JSON list of replies other people left, as fetched when picked
+    thread TEXT,            -- JSON list of replies other people left, as fetched when the drafts were written
     status TEXT NOT NULL,
     final_text TEXT,
     skip_reason TEXT,
@@ -201,22 +203,10 @@ class DB:
                 "SELECT i.*, p.author_username, p.author_name, p.author_bio, p.author_followers, "
                 "p.text, p.created_at AS post_created_at, p.url, p.likes, p.replies, p.reposts, p.matched_by "
                 "FROM items i JOIN posts p ON p.id = i.post_id WHERE i.status = ? "
-                "ORDER BY i.score DESC, i.created_at DESC",
-                (status,),
+                "ORDER BY i.score + ? * COALESCE(i.heat, 0) DESC, i.created_at DESC",
+                (status, HEAT_POINTS),
             ).fetchall()
         return [_item(r) for r in rows]
-
-    def spare(self, min_score: int, since: str) -> list[dict]:
-        """Posts that scored well but did not fit the daily cap, best first. One skipped for a reason
-        (too many by the same person) stays skipped."""
-        with self.conn() as c:
-            rows = c.execute(
-                "SELECT i.post_id, i.score, i.direction, i.heat, i.suggested_action, i.run_id, p.* "
-                "FROM items i JOIN posts p ON p.id = i.post_id WHERE i.status = 'skipped_by_ai' "
-                "AND COALESCE(i.reason, '') = '' AND i.score >= ? AND p.created_at >= ? ORDER BY i.score DESC",
-                (min_score, since),
-            ).fetchall()
-        return [dict(r) for r in rows]
 
     def get_item(self, post_id: str) -> dict | None:
         with self.conn() as c:
@@ -228,9 +218,9 @@ class DB:
             ).fetchone()
         return _item(row) if row else None
 
-    def update_drafts(self, post_id: str, drafts: list[dict]) -> None:
+    def update_drafts(self, post_id: str, drafts: list[dict], thread: list[dict]) -> None:
         with self.conn() as c:
-            c.execute("UPDATE items SET drafts = ? WHERE post_id = ?", (json.dumps(drafts), post_id))
+            c.execute("UPDATE items SET drafts = ?, thread = ? WHERE post_id = ?", (json.dumps(drafts), json.dumps(thread), post_id))
 
     def decide(self, post_id: str, status: str, final_text: str | None = None,
                skip_reason: str | None = None, action: str | None = None) -> None:
@@ -241,58 +231,38 @@ class DB:
                 (status, final_text, skip_reason, action, now(), post_id),
             )
 
-    def picked_by_author(self, since: str, exclude_direction: str | None = None) -> dict[str, int]:
-        """How many posts by each author (lowercase handle) were put in front of me since `since`."""
+    def waiting(self, since: str) -> dict[str, int]:
+        """How many posts made since `since` wait in each column."""
         with self.conn() as c:
             rows = c.execute(
-                "SELECT LOWER(p.author_username) AS a, COUNT(*) AS n FROM items i JOIN posts p ON p.id = i.post_id "
-                "WHERE i.status != 'skipped_by_ai' AND i.created_at >= ? AND COALESCE(i.direction, '') != ? "
-                "GROUP BY a",
-                (since, exclude_direction or ""),
-            ).fetchall()
-        return {r["a"]: r["n"] for r in rows}
-
-    def picked_by_direction(self, since: str) -> dict[str, int]:
-        """How many posts each direction has put in front of me since `since`."""
-        with self.conn() as c:
-            rows = c.execute(
-                "SELECT COALESCE(direction, '') AS d, COUNT(*) AS n FROM items "
-                "WHERE status != 'skipped_by_ai' AND created_at >= ? GROUP BY d",
+                "SELECT COALESCE(i.direction, '') AS d, COUNT(*) AS n FROM items i JOIN posts p ON p.id = i.post_id "
+                "WHERE i.status = 'pending' AND (COALESCE(p.created_at, '') = '' OR p.created_at >= ?) GROUP BY d",
                 (since,),
             ).fetchall()
         return {r["d"]: r["n"] for r in rows}
 
-    def drafted_since(self, since: str) -> list[str]:
-        """Every draft written since `since`, oldest first, so later drafts do not repeat them."""
+    def sent_since(self, since: str) -> list[str]:
+        """What the person posted since `since`, oldest first, so later drafts do not repeat it."""
         with self.conn() as c:
-            rows = c.execute(
-                "SELECT drafts FROM items WHERE status != 'skipped_by_ai' AND created_at >= ? ORDER BY created_at",
-                (since,),
-            ).fetchall()
-        return [d["text"] for r in rows for d in json.loads(r["drafts"] or "[]")]
+            rows = c.execute("SELECT final_text FROM items WHERE status = 'sent' AND decided_at >= ? ORDER BY decided_at",
+                             (since,)).fetchall()
+        return [r["final_text"] for r in rows if r["final_text"]]
 
-    def recent_feedback(self, limit: int = 12) -> list[dict]:
-        """The latest replies I sent or drafts I skipped, used as examples for the drafter."""
+    def recent_feedback(self, limit: int = 8) -> list[dict]:
+        """The latest drafts I changed before sending and posts I skipped with a reason. A draft sent as it was says
+        nothing new about how I write."""
         with self.conn() as c:
             rows = c.execute(
-                "SELECT i.status, i.drafts, i.final_text, i.skip_reason, i.action, p.text, p.author_username "
-                "FROM items i JOIN posts p ON p.id = i.post_id "
-                "WHERE i.status IN ('sent', 'skipped') ORDER BY i.decided_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+                "SELECT i.status, i.drafts, i.final_text, i.skip_reason, p.text FROM items i JOIN posts p ON p.id = i.post_id "
+                "WHERE i.status = 'sent' AND i.drafts != '[]' OR i.status = 'skipped' AND i.skip_reason != '' "
+                "ORDER BY i.decided_at DESC").fetchall()
         out = []
         for r in rows:
-            drafts = json.loads(r["drafts"] or "[]")
-            out.append({
-                "status": r["status"],
-                "post": r["text"],
-                "author": r["author_username"],
-                "first_draft": drafts[0]["text"] if drafts else "",
-                "final_text": r["final_text"],
-                "skip_reason": r["skip_reason"],
-                "action": r["action"],
-            })
-        return out
+            drafts = [d["text"].strip() for d in json.loads(r["drafts"] or "[]")]
+            if r["status"] == "skipped" or r["final_text"] and r["final_text"].strip() not in drafts:
+                out.append({"status": r["status"], "post": r["text"], "first_draft": drafts[0] if drafts else "",
+                            "final_text": r["final_text"], "skip_reason": r["skip_reason"]})
+        return out[:limit]
 
     # --- following ---
     def get_following(self, handle: str) -> tuple[list[str], str] | None:

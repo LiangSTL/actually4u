@@ -25,10 +25,10 @@ def check(settings, profile: dict) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="actually4u")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    serve = sub.add_parser("serve", help="Start the review page (and the daily run)")
+    serve = sub.add_parser("serve", help="Start the page")
     # Hosts such as Railway say which port to listen on through $PORT.
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
-    sub.add_parser("run", help="Fetch, pick and draft once, then exit")
+    sub.add_parser("run", help="Find posts once, then exit")
     sub.add_parser("queries", help="Print the X search queries built from your profile")
     sub.add_parser("check", help="Show what is set up and what is missing")
     imp = sub.add_parser("import-profile", help="Save the JSON answers from the setup interview")
@@ -56,7 +56,7 @@ def main() -> None:
         from .judge import make_judge
         from .llm import Meter, make_drafter
         meter = Meter()
-        stats = pipeline.run(db, settings, sources.make_source(settings), make_judge(settings, meter), make_drafter(settings, meter), meter)
+        stats = pipeline.run(db, settings, sources.make_source(settings), make_judge(settings, meter), make_drafter(settings, meter, settings.score_model), meter)
         print(json.dumps(stats, indent=2))
     elif args.cmd == "check":
         raise SystemExit(0 if check(settings, pipeline.load_profile(db)) else 1)
@@ -70,7 +70,7 @@ def main() -> None:
         print(f"Saved. Columns: {', '.join(d['name'] for d in profile['directions']) or 'none yet'}")
     elif args.cmd == "queries":
         for d in pipeline.directions(pipeline.load_profile(db)):
-            print(f"# {d['name']} (up to {d['per_day']} a day)")
+            print(f"# {d['name']} (keeps {d['keep']} posts)")
             for s in pipeline.build_queries(d):
                 when = f"every {s['every']} min" if s["every"] else "every round"
                 print(f"{s['query']}    [{'Top' if s['top'] else 'Latest'}, {when}, up to {s['limit']} posts]")
