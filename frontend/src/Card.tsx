@@ -9,6 +9,7 @@ const MODES: Record<string, string> = {
   experience: 'My experience',
   question: 'Question',
   quick: 'Quick',
+  yours: 'Yours',
 }
 
 /** Two drafts of the same kind are told apart by number. */
@@ -138,7 +139,6 @@ export function SkippedStrip({ item, onUndo }: { item: Item; onUndo: () => void 
 export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void; onSent: () => void }) {
   const [drafts, setDrafts] = useState(item.drafts)
   const [thread, setThread] = useState(item.thread)
-  const writing = drafts.length > 0
   const [pick, setPick] = useState(0)
   const [text, setText] = useState(item.drafts[0]?.text ?? '')
   const [allReplies, setAllReplies] = useState(false)
@@ -177,8 +177,12 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
     setAsking(false)
     setBusy(true)
     try {
-      const { drafts: fresh, thread } = await api.draft(item.post_id, hint)
-      if (fresh.length) {
+      const { drafts: written, thread } = await api.draft(item.post_id, hint)
+      if (written.length) {
+        // What the person typed stays, as one more to choose from.
+        const typed = text.trim() && !drafts.some((d) => d.text === text)
+        const yours = typed ? { mode: 'yours', text, context_used: '' } : drafts.find((d) => d.mode === 'yours')
+        const fresh = yours ? [...written, yours] : written
         setDrafts(fresh)
         setThread(thread)
         choose(0, fresh)
@@ -199,9 +203,9 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
       <div className="flex gap-3">
         <div className="flex flex-col items-center">
           <Avatar name={item.author_name || item.author_username} />
-          {writing && <span aria-hidden className="mt-1 w-0.5 flex-1 rounded-full bg-border" />}
+          <span aria-hidden className="mt-1 w-0.5 flex-1 rounded-full bg-border" />
         </div>
-        <div className={`min-w-0 flex-1 ${writing ? 'pb-4' : ''}`}>
+        <div className="min-w-0 flex-1 pb-4">
           <div className={item.reason && isLong(item.text) ? '' : 'pr-8'}>
             <Who name={item.author_name} handle={item.author_username} url={item.url}>
               {' '}
@@ -239,52 +243,63 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
         </div>
       </div>
 
-      {writing ? (
-        <div className="flex gap-3">
-          <Avatar name="You" you />
-          <div className="min-w-0 flex-1">
-            <div className="relative">
-              <textarea
-                className="draft block w-full rounded-lg bg-reply px-3 py-2.5 text-[15px] leading-[1.45] outline-none max-sm:text-base focus-visible:ring-2 focus-visible:ring-focus"
-                aria-label={`Your reply to @${item.author_username}`}
-                placeholder="Write your reply"
-                rows={2}
-                value={text}
-                disabled={busy}
-                onChange={(e) => setText(e.target.value)}
+      <div className="flex gap-3">
+        <Avatar name="You" you />
+        <div className="min-w-0 flex-1">
+          <div className="relative">
+            <textarea
+              className="draft block w-full rounded-lg bg-reply px-3 py-2.5 text-[15px] leading-[1.45] outline-none max-sm:text-base focus-visible:ring-2 focus-visible:ring-focus"
+              aria-label={`Your reply to @${item.author_username}`}
+              placeholder="Write your reply"
+              rows={text ? 2 : 1}
+              value={text}
+              disabled={busy}
+              onChange={(e) => setText(e.target.value)}
+            />
+            {busy && <Spinner size="sm" className="absolute top-2.5 right-2.5" />}
+          </div>
+          <div className="mt-2">
+            {asking ? (
+              <AskLine
+                label={drafts.length ? 'How to change it' : 'How to write it'}
+                placeholder={drafts.length ? 'Shorter, less formal…' : 'What should AI say?'}
+                submit={drafts.length ? 'Rewrite' : 'Generate'}
+                onSubmit={write}
+                onCancel={() => setAsking(false)}
               />
-              {busy && <Spinner size="sm" className="absolute top-2.5 right-2.5" />}
-            </div>
-            <div className="mt-2">
-              {asking ? (
-                <AskLine label="How to change it" placeholder="Shorter, less formal…" submit="Rewrite" onSubmit={write} onCancel={() => setAsking(false)} />
-              ) : (
-                <div className="flex flex-wrap items-center gap-1">
-                  {drafts.length > 1 && (
-                    <ToggleButtonGroup
-                      size="sm"
-                      isDetached
-                      disallowEmptySelection
-                      selectionMode="single"
-                      aria-label="Draft"
-                      selectedKeys={[String(pick)]}
-                      onSelectionChange={(keys) => choose(Number([...keys][0]))}
-                    >
-                      {drafts.map((_, i) => (
-                        <ToggleButton key={i} id={String(i)}>
-                          {label(drafts, i)}
-                        </ToggleButton>
-                      ))}
-                    </ToggleButtonGroup>
-                  )}
-                  <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => setAsking(true)}>
-                    Rewrite
+            ) : (
+              <div className="flex flex-wrap items-center gap-1">
+                {drafts.length > 1 && (
+                  <ToggleButtonGroup
+                    size="sm"
+                    isDetached
+                    disallowEmptySelection
+                    selectionMode="single"
+                    aria-label="Draft"
+                    selectedKeys={[String(pick)]}
+                    onSelectionChange={(keys) => choose(Number([...keys][0]))}
+                  >
+                    {drafts.map((_, i) => (
+                      <ToggleButton key={i} id={String(i)}>
+                        {label(drafts, i)}
+                      </ToggleButton>
+                    ))}
+                  </ToggleButtonGroup>
+                )}
+                {!drafts.length && (
+                  <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => write()}>
+                    {busy ? 'Writing…' : 'Generate reply'}
                   </Button>
-                  {length > 200 && <span className={`ml-auto text-[13px] ${length > 280 ? 'font-semibold text-danger' : 'text-muted'}`}>{280 - length}</span>}
-                </div>
-              )}
-            </div>
-            {drafts[pick]?.context_used && <p className="mt-1.5 text-[13px] leading-snug text-muted">Draws on: {drafts[pick].context_used}</p>}
+                )}
+                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => setAsking(true)}>
+                  {drafts.length ? 'Rewrite' : 'Tell AI how'}
+                </Button>
+                {length > 200 && <span className={`ml-auto text-[13px] ${length > 280 ? 'font-semibold text-danger' : 'text-muted'}`}>{280 - length}</span>}
+              </div>
+            )}
+          </div>
+          {drafts[pick]?.context_used && <p className="mt-1.5 text-[13px] leading-snug text-muted">Draws on: {drafts[pick].context_used}</p>}
+          {text.trim() && !asking && (
             <div className="mt-4 flex gap-2">
               <Button size="sm" variant={suggested === 'reply' ? 'primary' : 'tertiary'} onPress={() => send('reply')}>
                 Reply
@@ -293,14 +308,9 @@ export function Card({ item, onSkip, onSent }: { item: Item; onSkip: () => void;
                 Quote
               </Button>
             </div>
-          </div>
+          )}
         </div>
-      ) : (
-        <Button size="sm" variant="secondary" isDisabled={busy} className="mt-3 ml-11" onPress={() => write()}>
-          {busy && <Spinner size="sm" />}
-          {busy ? 'Writing…' : 'Generate reply'}
-        </Button>
-      )}
+      </div>
     </article>
   )
 }
